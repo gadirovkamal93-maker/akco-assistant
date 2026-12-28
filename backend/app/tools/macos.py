@@ -2,6 +2,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 from app.core.permissions import RiskLevel
+from app.core.security import is_safe_path, wrap_untrusted_data
 
 MAX_TOOL_OUTPUT_CHARS = 4000
 
@@ -21,8 +22,7 @@ def _truncate(text: str, limit: int = MAX_TOOL_OUTPUT_CHARS) -> str:
 
 def is_path_allowed(target: Path, allowed_roots: list[Path] | None = None) -> bool:
     roots = allowed_roots if allowed_roots is not None else DEFAULT_ALLOWED_ROOTS
-    resolved = target.expanduser().resolve()
-    return any(resolved == r.expanduser().resolve() or r.expanduser().resolve() in resolved.parents for r in roots)
+    return is_safe_path(target, roots)
 
 
 def search_local_files(query: str, root: Path, allowed_roots: list[Path] | None = None) -> dict:
@@ -32,18 +32,18 @@ def search_local_files(query: str, root: Path, allowed_roots: list[Path] | None 
     if not root.exists():
         return {"ok": True, "matches": []}
     q = query.lower()
-    matches = [str(p) for p in root.rglob("*") if q in p.name.lower()][:50]
+    matches = [str(p) for p in root.rglob("*") if not p.is_symlink() and q in p.name.lower()][:50]
     return {"ok": True, "matches": matches}
 
 
 def read_local_file(file_path: Path, allowed_roots: list[Path] | None = None) -> dict:
-    """SAFE: Read a text file within allowed directories with output truncation."""
+    """SAFE: Read a text file within allowed directories with untrusted-data wrapping."""
     if not is_path_allowed(file_path, allowed_roots):
         return {"ok": False, "error": f"Access denied outside allowed directories: {file_path}"}
     if not file_path.exists() or not file_path.is_file():
         return {"ok": False, "error": f"File not found: {file_path}"}
-    content = file_path.read_text(encoding="utf-8", errors="replace")
-    return {"ok": True, "content": _truncate(content)}
+    content = _truncate(file_path.read_text(encoding="utf-8", errors="replace"))
+    return {"ok": True, "content": wrap_untrusted_data(str(file_path.name), content)}
 
 
 def save_voice_note(title: str, content: str, notes_dir: Path, allowed_roots: list[Path] | None = None) -> dict:
