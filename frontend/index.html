@@ -2,12 +2,23 @@
 <html lang="ru">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>AKCO v0.1 — Apple-Level Desktop Assistant</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#050506" />
+    <meta
+      name="description"
+      content="AKCO — визуальный прототип персонального AI-агента. Один агент. Один интерфейс. Ваш цифровой мир."
+    />
+    <title>AKCO — персональный интеллект</title>
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="icon" type="image/png" sizes="64x64" href="./icon-64.png" />
+    <link rel="apple-touch-icon" href="./icon-180.png" />
   </head>
-  <body class="bg-[#07080C] text-[#F2F0EC] antialiased">
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+  <body>
+    <div id="app">
+      <div id="scene" aria-hidden="true"></div>
+      <div class="atmosphere" aria-hidden="true"></div>
+      <div id="ui"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -1,0 +1,206 @@
+{
+  "generatedAt": "2026-12-28T22:11:14.664Z",
+  "baseUrl": "http://127.0.0.1:4173/",
+  "browser": {
+    "executablePath": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "version": "154.0.4258.37"
+  },
+  "webgl": {
+    "ok": true,
+    "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+    "vendor": "Google Inc. (Google)",
+    "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "canvas": [
+      1440,
+      900
+    ]
+  },
+  "diagnostics": {
+    "desktop": {
+      "state": "idle",
+      "reducedMotion": false,
+      "hapticsSupported": true,
+      "lastHaptic": {
+        "kind": "tap",
+        "at": 0,
+        "transport": "none"
+      },
+      "transitions": 0
+    },
+    "desktopFinal": {
+      "state": "idle",
+      "reducedMotion": false,
+      "hapticsSupported": true,
+      "lastHaptic": {
+        "kind": "tap",
+        "at": 107375.10000000056,
+        "transport": "vibration"
+      },
+      "transitions": 29
+    },
+    "mobile": {
+      "state": "response",
+      "reducedMotion": false,
+      "hapticsSupported": true,
+      "lastHaptic": {
+        "kind": "success",
+        "at": 93285.79999999981,
+        "transport": "vibration"
+      },
+      "transitions": 10
+    }
+  },
+  "checks": {
+    "demoFlow": {
+      "finalState": "response",
+      "replyVisible": true,
+      "replyText": "Запрос «Напомни, что я обещал отправить до пятницы» принят. Это визуальный прототип Аксо: модель, память и инструменты ещё не подключены, поэтому ответ здесь демонстрационный."
+    },
+    "escapeClosesReplyAndReturnsIdle": {
+      "state": "idle"
+    },
+    "keyboardDigitsAndModes": {
+      "0": {
+        "expected": "sleep",
+        "actual": "sleep"
+      },
+      "1": {
+        "expected": "idle",
+        "actual": "idle"
+      },
+      "2": {
+        "expected": "listening",
+        "actual": "listening"
+      },
+      "3": {
+        "expected": "thinking",
+        "actual": "thinking"
+      },
+      "4": {
+        "expected": "error",
+        "actual": "error"
+      },
+      "5": {
+        "expected": "response",
+        "actual": "response"
+      },
+      "w": {
+        "expected": "working",
+        "actual": "working"
+      }
+    },
+    "bracketCycling": {
+      "afterBracket": "listening",
+      "afterBack": "idle"
+    },
+    "apiRejectsUnknownState": {
+      "result": false,
+      "state": "idle",
+      "version": "0.1.0"
+    },
+    "apiPushAudioLevelNoThrow": {
+      "state": "listening"
+    },
+    "micStartsAndStopsListening": {
+      "listening": "listening",
+      "afterStop": "thinking",
+      "afterEscape": "idle"
+    },
+    "sleepButtonToggles": {
+      "asleep": "sleep",
+      "awake": "idle"
+    },
+    "railLensTracksActiveState": {
+      "activeState": "error",
+      "lensTop": 194,
+      "activeTop": 193,
+      "lensHeight": 46,
+      "activeHeight": 46,
+      "lensOpacity": "1"
+    },
+    "hapticsBridge": {
+      "calls": [
+        {
+          "kind": "success",
+          "pattern": [
+            14,
+            66,
+            24
+          ]
+        }
+      ],
+      "withNative": {
+        "kind": "success",
+        "at": 107373.60000000056,
+        "transport": "native"
+      },
+      "withoutNative": {
+        "kind": "error",
+        "at": 107373.60000000056,
+        "transport": "vibration"
+      },
+      "supported": true
+    },
+    "focusAndReducedMotionLive": {
+      "focused": true,
+      "reduced": true
+    },
+    "mobileDemoFlow": {
+      "finalState": "response",
+      "replyText": "Запрос «Составь план на неделю» принят. Это визуальный прототип Аксо: модель, память и инструменты ещё не подключены, поэтому ответ здесь демонстрационный.",
+      "overflowX": false
+    },
+    "mobileRailSelection": {
+      "state": "thinking",
+      "railOpen": false
+    },
+    "reducedMotionContext": {
+      "state": "thinking",
+      "reducedMotion": true,
+      "hapticsSupported": true,
+      "lastHaptic": {
+        "kind": "thinking",
+        "at": 6156.799999999814,
+        "transport": "vibration"
+      },
+      "transitions": 1
+    }
+  },
+  "states": {
+    "desktop:listening": "listening",
+    "desktop:thinking": "thinking",
+    "desktop:working": "working",
+    "desktop:response": "response",
+    "desktop:error": "error",
+    "desktop:sleep": "sleep"
+  },
+  "screenshots": [
+    "docs/screenshots/desktop-01-idle.png",
+    "docs/screenshots/desktop-listening.png",
+    "docs/screenshots/desktop-thinking.png",
+    "docs/screenshots/desktop-working.png",
+    "docs/screenshots/desktop-response.png",
+    "docs/screenshots/desktop-error.png",
+    "docs/screenshots/desktop-sleep.png",
+    "docs/screenshots/desktop-rail-closed.png",
+    "docs/screenshots/desktop-demo-01-thinking.png",
+    "docs/screenshots/desktop-demo-02-working.png",
+    "docs/screenshots/desktop-demo-03-response.png",
+    "docs/screenshots/mobile-01-idle.png",
+    "docs/screenshots/mobile-rail-open.png",
+    "docs/screenshots/mobile-listening.png",
+    "docs/screenshots/mobile-thinking.png",
+    "docs/screenshots/mobile-working.png",
+    "docs/screenshots/mobile-response.png",
+    "docs/screenshots/mobile-error.png",
+    "docs/screenshots/mobile-sleep.png",
+    "docs/screenshots/mobile-demo-response.png",
+    "docs/screenshots/tablet-idle.png",
+    "docs/screenshots/tablet-thinking.png",
+    "docs/screenshots/tablet-response.png",
+    "docs/screenshots/desktop-reduced-motion-thinking.png"
+  ],
+  "consoleWarnings": [],
+  "consoleErrors": [],
+  "pageErrors": []
+}

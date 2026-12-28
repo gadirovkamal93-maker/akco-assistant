@@ -1,10 +1,19 @@
-import { defineConfig } from "vite";
-import react from "@vitejs/plugin-react";
+import { defineConfig } from 'vite';
 
 export default defineConfig({
-  plugins: [react()],
+  base: './',
   server: {
+    host: '127.0.0.1',
     port: 5173,
-    host: "0.0.0.0",
+  },
+  preview: {
+    host: '127.0.0.1',
+    port: 4173,
+  },
+  build: {
+    target: 'es2022',
+    sourcemap: true,
+    // Three.js alone is ~600 kB minified; one chunk is fine for a local-first app.
+    chunkSizeWarningLimit: 900,
   },
 });
