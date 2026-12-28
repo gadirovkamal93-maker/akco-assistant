@@ -8,15 +8,19 @@ class Honorific(str, Enum):
 
 
 class PersonalityId(str, Enum):
-    CALM_MENTOR = "calm_mentor"        # Спокойный наставник (v0.1 default)
+    CALM_MENTOR = "calm_mentor"          # Спокойный наставник (v0.1 default)
     CONCISE_PARTNER = "concise_partner"  # Краткий напарник
-    LIVELY_FRIEND = "lively_friend"    # Живой друг
+    LIVELY_FRIEND = "lively_friend"      # Живой друг
 
 
 class VoiceArchetypeId(str, Enum):
-    ARISTOCRAT = "aristocrat"   # В духе J.A.R.V.I.S.: ровный, интеллигентный, выверенный
-    RESONANT = "resonant"       # В духе Ultron: глубокий, спокойный, весомый баритон
-    CRISP_WARM = "crisp_warm"   # В духе Karen: тёплый, чёткий, дружелюбный
+    ARISTOCRAT = "aristocrat"   # Стиль J.A.R.V.I.S.: ровный, интеллигентный
+    RESONANT = "resonant"       # Стиль Ultron: глубокий, весомый баритон
+    CRISP_WARM = "crisp_warm"   # Стиль Karen: тёплый, чёткий женский тембр
+    TARS = "tars"               # Стиль TARS: точный, уверенный, лёгкий сухой юмор
+    FRIDAY = "friday"           # Стиль F.R.I.D.A.Y.: энергичный, собранный напарник
+    SAMANTHA = "samantha"       # Стиль Samantha (Her): мягкий, живой человеческий тембр
+    ORACLE = "oracle"           # Стиль Оракул / HAL: сверхровный аналитический голос
 
 
 class VoicePreset(BaseModel):
@@ -26,6 +30,7 @@ class VoicePreset(BaseModel):
     macos_voice_en: str
     macos_voice_ru: str
     speech_rate: int = 185  # words per minute for macOS `say`
+    pitch: float = 1.0      # relative pitch for Web/neural TTS
 
 
 class PersonalityPreset(BaseModel):
@@ -44,6 +49,7 @@ VOICE_PRESETS: dict[VoiceArchetypeId, VoicePreset] = {
         macos_voice_en="Daniel",
         macos_voice_ru="Yuri",
         speech_rate=185,
+        pitch=0.95,
     ),
     VoiceArchetypeId.RESONANT: VoicePreset(
         id=VoiceArchetypeId.RESONANT,
@@ -51,7 +57,8 @@ VOICE_PRESETS: dict[VoiceArchetypeId, VoicePreset] = {
         description="Размеренный, низкий, уверенный тембр.",
         macos_voice_en="Alex",
         macos_voice_ru="Yuri",
-        speech_rate=168,
+        speech_rate=166,
+        pitch=0.78,
     ),
     VoiceArchetypeId.CRISP_WARM: VoicePreset(
         id=VoiceArchetypeId.CRISP_WARM,
@@ -60,6 +67,43 @@ VOICE_PRESETS: dict[VoiceArchetypeId, VoicePreset] = {
         macos_voice_en="Samantha",
         macos_voice_ru="Milena",
         speech_rate=192,
+        pitch=1.08,
+    ),
+    VoiceArchetypeId.TARS: VoicePreset(
+        id=VoiceArchetypeId.TARS,
+        label="Тактик с юмором (стиль TARS)",
+        description="Чёткий, собранный, с лёгкой долей сухого юмора.",
+        macos_voice_en="Tom",
+        macos_voice_ru="Yuri",
+        speech_rate=195,
+        pitch=0.9,
+    ),
+    VoiceArchetypeId.FRIDAY: VoicePreset(
+        id=VoiceArchetypeId.FRIDAY,
+        label="Энергичный напарник (стиль F.R.I.D.A.Y.)",
+        description="Быстрый, рабочий, сфокусированный на задаче тембр.",
+        macos_voice_en="Moira",
+        macos_voice_ru="Milena",
+        speech_rate=202,
+        pitch=1.05,
+    ),
+    VoiceArchetypeId.SAMANTHA: VoicePreset(
+        id=VoiceArchetypeId.SAMANTHA,
+        label="Живой компаньон (стиль Samantha)",
+        description="Максимально мягкий, естественный и тёплый голос.",
+        macos_voice_en="Ava",
+        macos_voice_ru="Katya",
+        speech_rate=182,
+        pitch=1.1,
+    ),
+    VoiceArchetypeId.ORACLE: VoicePreset(
+        id=VoiceArchetypeId.ORACLE,
+        label="Спокойный оракул (стиль HAL)",
+        description="Сверхровный, гипнотически спокойный аналитический тон.",
+        macos_voice_en="Fred",
+        macos_voice_ru="Yuri",
+        speech_rate=162,
+        pitch=0.85,
     ),
 }
 

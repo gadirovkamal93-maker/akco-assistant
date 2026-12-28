@@ -12,6 +12,7 @@ from app.core.persona import (
 )
 from app.llm.base import ModelVendor
 from app.llm.providers import create_provider
+from app.skills.registry import DEFAULT_SKILLS
 
 app = FastAPI(title="AKCO Agent Core", version="0.1.0")
 default_profile = UserProfile()
@@ -20,6 +21,11 @@ default_profile = UserProfile()
 @app.get("/health")
 async def health() -> dict:
     return {"status": "ok", "version": "0.1.0"}
+
+
+@app.get("/skills")
+async def get_skills() -> dict:
+    return {"skills": [s.model_dump() for s in DEFAULT_SKILLS]}
 
 
 @app.get("/presets")

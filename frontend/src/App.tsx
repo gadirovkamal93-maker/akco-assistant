@@ -12,12 +12,31 @@ const STATE_BUTTONS: { id: EntityState; label: string }[] = [
   { id: "error", label: "7. Ошибка" },
 ];
 
+const VOICE_OPTIONS: { id: string; label: string; pitch: number; rate: number }[] = [
+  { id: "aristocrat", label: "Голос: J.A.R.V.I.S. (Интеллигентный)", pitch: 0.95, rate: 1.0 },
+  { id: "resonant", label: "Голос: Ultron (Глубокий баритон)", pitch: 0.78, rate: 0.9 },
+  { id: "crisp_warm", label: "Голос: Karen (Чёткий и тёплый)", pitch: 1.08, rate: 1.04 },
+  { id: "tars", label: "Голос: TARS (Тактик с юмором)", pitch: 0.9, rate: 1.05 },
+  { id: "friday", label: "Голос: F.R.I.D.A.Y. (Энергичный)", pitch: 1.05, rate: 1.1 },
+  { id: "samantha", label: "Голос: Samantha (Мягкий живой)", pitch: 1.1, rate: 0.98 },
+  { id: "oracle", label: "Голос: Оракул / HAL (Аналитик)", pitch: 0.85, rate: 0.88 },
+];
+
+const AGENT_SKILLS = [
+  { id: "workspace_setup", name: "Workspace Setup", risk: "CONFIRM" },
+  { id: "voice_notes", name: "Voice Notes", risk: "CONFIRM" },
+  { id: "local_search", name: "Local Search", risk: "SAFE" },
+  { id: "macos_optimizer", name: "macOS Optimizer", risk: "CONFIRM" },
+  { id: "screen_narrator", name: "Screen Narrator", risk: "SAFE" },
+];
+
 export function App() {
   const [entityState, setEntityState] = useState<EntityState>("idle");
   const [personality, setPersonality] = useState<PersonalityMode>("calm_mentor");
   const [voice, setVoice] = useState("aristocrat");
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [honorific, setHonorific] = useState<"Mister" | "Missis">("Mister");
-  const [model, setModel] = useState<"gemini" | "claude" | "openai">("gemini");
+  const [model, setModel] = useState<"gemini" | "claude" | "openai" | "ollama">("gemini");
   const [wakeTrigger, setWakeTrigger] = useState(0);
   const [cmdText, setCmdText] = useState("");
   const [narration, setNarration] = useState(
@@ -25,6 +44,17 @@ export function App() {
   );
 
   const address = honorific === "Mister" ? "Mister Kamal" : "Missis";
+
+  const speakText = (text: string) => {
+    if (!voiceEnabled || typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    window.speechSynthesis.cancel();
+    const utt = new SpeechSynthesisUtterance(text);
+    const preset = VOICE_OPTIONS.find((v) => v.id === voice);
+    utt.lang = "ru-RU";
+    utt.pitch = preset?.pitch ?? 1.0;
+    utt.rate = preset?.rate ?? 1.0;
+    window.speechSynthesis.speak(utt);
+  };
 
   const changeState = (next: EntityState) => {
     setEntityState(next);
@@ -41,13 +71,17 @@ export function App() {
       response: `${address}, задача выполнена. Результат зафиксирован в локальном журнале.`,
       error: `${address}, возникла ошибка доступа или сети. Действие остановлено.`,
     };
-    setNarration(messages[next]);
+    const msg = messages[next];
+    setNarration(msg);
+    speakText(msg);
   };
 
   const handleWake = () => {
     playTapSound();
     setWakeTrigger((c) => c + 1);
-    setNarration(`${address}, запускаю Wake-Up Sweep — активация контура и переход к слушанию...`);
+    const msg = `${address}, запускаю Wake-Up Sweep — активация контура и переход к слушанию...`;
+    setNarration(msg);
+    speakText(msg);
     setTimeout(() => setEntityState("listening"), 900);
   };
 
@@ -63,7 +97,6 @@ export function App() {
 
   return (
     <div style={{ minHeight: "100vh", padding: "24px", position: "relative", overflow: "hidden" }}>
-      {/* Ambient studio glow */}
       <div
         style={{
           position: "fixed",
@@ -74,7 +107,7 @@ export function App() {
         }}
       />
 
-      <div style={{ maxWidth: 1080, margin: "0 auto", position: "relative", display: "grid", gap: 20 }}>
+      <div style={{ maxWidth: 1120, margin: "0 auto", position: "relative", display: "grid", gap: 20 }}>
         {/* Top Liquid Glass Bar */}
         <header
           className="liquid-glass"
@@ -125,23 +158,31 @@ export function App() {
               value={voice}
               onChange={(e) => setVoice(e.target.value)}
             >
-              <option value="aristocrat">Голос: J.A.R.V.I.S.</option>
-              <option value="resonant">Голос: Ultron</option>
-              <option value="crisp_warm">Голос: Karen</option>
-              <option value="tars">Голос: TARS</option>
-              <option value="friday">Голос: F.R.I.D.A.Y.</option>
+              {VOICE_OPTIONS.map((v) => (
+                <option key={v.id} value={v.id}>{v.label}</option>
+              ))}
             </select>
 
             <select
               className="liquid-pill"
               style={{ borderRadius: 10, padding: "6px 10px", background: "#12141c" }}
               value={model}
-              onChange={(e) => setModel(e.target.value as "gemini" | "claude" | "openai")}
+              onChange={(e) => setModel(e.target.value as "gemini" | "claude" | "openai" | "ollama")}
             >
               <option value="gemini">Gemini</option>
               <option value="claude">Claude</option>
               <option value="openai">ChatGPT</option>
+              <option value="ollama">Ollama (Local)</option>
             </select>
+
+            <button
+              type="button"
+              onClick={() => setVoiceEnabled((v) => !v)}
+              className={`liquid-pill ${voiceEnabled ? "active" : ""}`}
+              style={{ borderRadius: 10, padding: "6px 10px" }}
+            >
+              {voiceEnabled ? "🔊 Озвучка: Вкл" : "🔇 Озвучка: Выкл"}
+            </button>
           </div>
         </header>
 
@@ -173,7 +214,6 @@ export function App() {
               </span>
 
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                {/* 64x64 Micro-Icon Live Preview */}
                 <div
                   title="macOS Dock / Tray 64x64 Preview"
                   style={{
@@ -229,7 +269,7 @@ export function App() {
             </div>
           </section>
 
-          {/* Right: Action Narration & Confirm Gate */}
+          {/* Right: Action Narration, Confirm Gate & Active Skills */}
           <section
             className="liquid-glass"
             style={{
@@ -238,7 +278,7 @@ export function App() {
               display: "flex",
               flexDirection: "column",
               justifyContent: "space-between",
-              gap: 16,
+              gap: 14,
             }}
           >
             <div style={{ display: "grid", gap: 12 }}>
@@ -255,12 +295,34 @@ export function App() {
                   border: "1px solid rgba(255,255,255,0.1)",
                   fontSize: 13,
                   lineHeight: 1.55,
-                  minHeight: 96,
+                  minHeight: 84,
                 }}
               >
                 {narration}
               </div>
 
+              {/* Active Skills Registry */}
+              <div style={{ display: "grid", gap: 6 }}>
+                <span style={{ fontSize: 11, opacity: 0.65, letterSpacing: "0.06em" }}>АКТИВНЫЕ НАВЫКИ (SKILLS / CREWAI)</span>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {AGENT_SKILLS.map((sk) => (
+                    <span
+                      key={sk.id}
+                      style={{
+                        fontSize: 11,
+                        padding: "4px 9px",
+                        borderRadius: 999,
+                        background: "rgba(255,255,255,0.06)",
+                        border: "1px solid rgba(255,255,255,0.12)",
+                      }}
+                    >
+                      {sk.name} · <span style={{ color: sk.risk === "CONFIRM" ? "#FEBC2E" : "#28C840" }}>{sk.risk}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {/* Confirm Gate */}
               <div
                 style={{
                   borderRadius: 16,

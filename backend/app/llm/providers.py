@@ -183,11 +183,47 @@ class GeminiProvider(LLMProvider):
         )
 
 
-def create_provider(vendor: ModelVendor, api_key: str) -> LLMProvider:
+class OllamaProvider(LLMProvider):
+    vendor = ModelVendor.OLLAMA
+
+    def __init__(self, base_url: str = "http://localhost:11434", default_model: str = "llama3.2"):
+        self.base_url = base_url.rstrip("/")
+        self.default_model = default_model
+
+    async def generate(
+        self,
+        messages: list[ChatMessage],
+        tools: list[dict] | None = None,
+        model: str | None = None,
+    ) -> LLMResponse:
+        payload: dict = {
+            "model": model or self.default_model,
+            "messages": [{"role": m.role, "content": m.content} for m in messages],
+            "stream": False,
+        }
+        try:
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                resp = await client.post(f"{self.base_url}/api/chat", json=payload)
+                resp.raise_for_status()
+                data = resp.json()
+        except httpx.HTTPError as exc:
+            raise LLMError(f"Ollama request failed: {exc}") from exc
+
+        msg = data.get("message", {})
+        return LLMResponse(
+            content=msg.get("content", ""),
+            input_tokens=data.get("prompt_eval_count", 0),
+            output_tokens=data.get("eval_count", 0),
+        )
+
+
+def create_provider(vendor: ModelVendor, api_key: str = "") -> LLMProvider:
     if vendor == ModelVendor.OPENAI:
         return OpenAIProvider(api_key)
     if vendor == ModelVendor.CLAUDE:
         return ClaudeProvider(api_key)
     if vendor == ModelVendor.GEMINI:
         return GeminiProvider(api_key)
+    if vendor == ModelVendor.OLLAMA:
+        return OllamaProvider()
     raise ValueError(f"Unsupported vendor: {vendor}")

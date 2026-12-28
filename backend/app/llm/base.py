@@ -7,6 +7,7 @@ class ModelVendor(str, Enum):
     GEMINI = "gemini"
     CLAUDE = "claude"
     OPENAI = "openai"
+    OLLAMA = "ollama"
 
 
 class ChatMessage(BaseModel):
