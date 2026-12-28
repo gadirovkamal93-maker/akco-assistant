@@ -46,6 +46,26 @@ npm run icons      # public/icon.svg -> icon-64.png, icon-180.png, icon-512.png
 and writes `docs/screenshots/report.json`. Raw PNGs are git-ignored; the previews committed here are WebP
 copies of the same capture.
 
+### Windows: run everything with one command
+
+`start-akco.ps1` in the repository root starts the local Agent Core
+(`http://127.0.0.1:8000`) together with a local Ollama model when Ollama is running,
+then starts the visual prototype and opens `http://127.0.0.1:5173`:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-akco.ps1
+```
+
+Prerequisites on this PC (already installed here): Node.js 20+, Python 3.12 virtual
+environment in `backend\.venv` with `fastapi`, `uvicorn[standard]`, `pydantic`,
+`pydantic-settings`, `httpx` (and `pytest` for tests), and optionally
+[Ollama](https://ollama.com) with `ollama pull llama3.2` for free local answers.
+With `AKCO_VENDOR=ollama` no `AKCO_API_KEY` is needed; `AKCO_MODEL` overrides the model.
+
+> Reminder: the visual prototype is still a demo — it does not consume backend events yet.
+> The Agent Core answers over the WebSocket `/ws/agent` (text only; Ollama provider does not
+> pass tools to the model yet). Logs are written to `logs/`.
+
 ### Controls
 
 | Input | Action |
