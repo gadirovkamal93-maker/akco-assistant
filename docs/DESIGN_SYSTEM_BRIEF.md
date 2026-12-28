@@ -40,3 +40,13 @@ Work iteratively: **Concept → Code → Review**, providing working code and a 
 2. Animations & haptics
 3. Voice
 4. Memory & tools
+
+## 7. Additional Skills & Tooling
+- **Haptics & Tactile Feedback:** Apple **Core Haptics** (light tap on press, soft pulse in `Thinking`, double impact in `Error`), **HaptiKit** (`efimovD/HaptiKit`).
+- **Animation Engines:** **Rive** (`rive-app/rive-flutter` state machine for seamless `Idle → Listening`), **Lottie** (`airbnb/lottie-ios` micro-animations & light pulses), **Motion One** (`motiondivision/motion` declarative transitions).
+- **Sound Design:** **Tone.js** (`Tonejs/Tone.js` procedural click, hum, confirmation), **Howler.js** (`goldfire/howler.js` UI audio layers).
+- **Gestures & Input:** **Hammer.js** (`hammerjs/hammer.js`), Pointer Events, **React Native Gesture Handler** (`software-mansion/react-native-gesture-handler` for future mobile).
+- **Accessibility:** **React Aria** (`adobe/react-spectrum` focus, keyboard, screen reader), **jest-axe** (`nickcolley/jest-axe`).
+- **UI Testing:** **Playwright** (`microsoft/playwright` screenshot state tests), **Chromatic** (visual regression).
+- **Monitoring:** **Sentry** (`getsentry/sentry-javascript`), **OpenTelemetry** (`open-telemetry` agent tracing).
+- **Security:** **Helmet** (`helmetjs/helmet` for web layer), **gitleaks** (`gitleaks/gitleaks` secrets scanning).
