@@ -1,5 +1,10 @@
 # Development Roadmap
 
+> **Status note (28.12.2026):** Stages 1–2 of the visual brief (identity, 7-state entity, animations, haptics
+> vocabulary, Liquid Glass UI, QA screenshots) are implemented as a **demo prototype** in `frontend/`
+> (branch `feat/visual-prototype-stage1`). The backend scaffold exists but is not wired to the frontend yet.
+> See [`00_INITIAL_ANALYSIS.md`](./00_INITIAL_ANALYSIS.md) for the full A–H plan, milestones and risks.
+
 ## Stage 1: AKCO Core (v0.1 Foundation)
 **Goal:** Working macOS desktop shell + 3D entity + text chat + multi-model adapter (Gemini, Claude, OpenAI) + Persona (`Mister` / `Missis`).
 - [ ] Initialize Tauri + React + Three.js frontend with base 3D entity states (`idle`, `thinking`, `speaking`).
