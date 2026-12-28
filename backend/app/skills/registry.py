@@ -38,11 +38,11 @@ DEFAULT_SKILLS: list[AgentSkill] = [
         risk_level=RiskLevel.SAFE,
     ),
     AgentSkill(
-        id="macos_optimizer",
-        name="macOS Optimizer",
+        id="system_optimizer",
+        name="System Optimizer",
         role="System Caretaker",
-        description="Анализ занятого места на диске и безопасное перемещение мусора в Корзину.",
-        tools=["analyze_macos_storage", "move_to_trash"],
+        description="Анализ занятого места на диске и безопасное перемещение мусора в системную корзину (Windows Recycle Bin / macOS Trash).",
+        tools=["analyze_storage", "move_to_trash"],
         risk_level=RiskLevel.CONFIRM,
     ),
     AgentSkill(

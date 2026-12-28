@@ -33,7 +33,7 @@ class EmptyArgs(BaseModel):
 TOOL_ARG_SCHEMAS: dict[str, type[BaseModel]] = {
     "search_local_files": SearchFilesArgs,
     "read_local_file": ReadFileArgs,
-    "analyze_macos_storage": EmptyArgs,
+    "analyze_storage": EmptyArgs,
     "save_voice_note": SaveNoteArgs,
     "move_to_trash": TrashArgs,
 }

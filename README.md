@@ -9,7 +9,7 @@
 | Layer | State |
 | :--- | :--- |
 | **Frontend — visual identity, 3D entity, states, haptics** (`frontend/`) | ✅ Working demo prototype: 7-state FSM, Three.js scene, Liquid Glass UI, responsive layout, reduced motion, haptic vocabulary, icons, 24 QA screenshots. **Not yet connected to the backend** — voice/LLM/memory/tools are demo-only and labelled as such in the UI. |
-| **Backend — Agent Core scaffold** (`backend/`) | 🟡 Code exists (FastAPI + WebSocket, permission gate, 4 LLM adapters, macOS tools, SQLite store, voice stub, tests) but was **not run** in this environment (needs Python ≥ 3.12 + `pytest`). `LocalMemoryStore` and the voice engine are not wired into the WebSocket loop yet. |
+| **Backend — Agent Core** (`backend/`) | 🟡 Runs on Windows: FastAPI + WebSocket, permission gate, 4 LLM adapters, platform-aware tools (notes/search/read, **Windows Recycle Bin** / macOS Trash, disk usage), built-in TTS (macOS `say` / **Windows SAPI**), SQLite store. `pytest`: **11 passed** on Windows; live chat via local Ollama verified (`ready → thinking → response`). Not wired into the WebSocket loop yet: `LocalMemoryStore`, TTS, the Ollama tool bridge (Ollama answers text only). Tools work end-to-end only with OpenAI/Claude/Gemini API keys, which were not tested. |
 | **Desktop shell (Tauri 2), native haptics, macOS packaging** | ❌ Not started. |
 
 This branch (`feat/visual-prototype-stage1`) replaces the earlier inline-styled React mock in `frontend/` with the
@@ -58,12 +58,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start-akco.ps1
 
 Prerequisites on this PC (already installed here): Node.js 20+, Python 3.12 virtual
 environment in `backend\.venv` with `fastapi`, `uvicorn[standard]`, `pydantic`,
-`pydantic-settings`, `httpx` (and `pytest` for tests), and optionally
+`pydantic-settings`, `httpx`, `send2trash` (and `pytest` for tests), and optionally
 [Ollama](https://ollama.com) with `ollama pull llama3.2` for free local answers.
 With `AKCO_VENDOR=ollama` no `AKCO_API_KEY` is needed; `AKCO_MODEL` overrides the model.
 
+Platform support in the Agent Core:
+
+- **Tools** (Windows, macOS, Linux): `search_local_files`, `read_local_file`, `save_voice_note`
+  (→ `Documents\AKCO_Notes`), `analyze_storage` (disk usage), `move_to_trash` — Windows
+  **Recycle Bin** via `send2trash`, macOS `~/.Trash`. Nothing is deleted permanently.
+- **Built-in TTS** (`app/voice/engine.py`): macOS `say` or Windows SAPI (`System.Speech`).
+  Windows speaks only languages whose voices are installed: this PC has English and German
+  voices, **no Russian voice** — `speak_windows()` stays silent for Russian until a Russian
+  speech pack is added (a Russian SAPI voice was not available to test here).
+
 > Reminder: the visual prototype is still a demo — it does not consume backend events yet.
-> The Agent Core answers over the WebSocket `/ws/agent` (text only; Ollama provider does not
+> The Agent Core answers over the WebSocket `/ws/agent` (text only; the Ollama provider does not
 > pass tools to the model yet). Logs are written to `logs/`.
 
 ### Controls
@@ -120,10 +130,10 @@ Haptics bridge for native shells: `window.AKCO_NATIVE = { haptic(kind, pattern) 
 │   ├── app/core/             # agent loop, permissions, persona, security
 │   ├── app/llm/              # OpenAI, Claude, Gemini, Ollama adapters
 │   ├── app/memory/           # SQLite LocalMemoryStore
-│   ├── app/tools/            # macOS file/notes/storage tools
-│   ├── app/voice/            # TTS engine stub (macOS `say`)
+│   ├── app/tools/            # platform-aware tools: system.py (Win/macOS/Linux) + macos.py shim
+│   ├── app/voice/            # TTS: macOS `say` + Windows SAPI (System.Speech)
 │   ├── app/skills/           # skills registry
-│   └── tests/                # pytest suite (not run in this environment)
+│   └── tests/                # pytest suite (11 passed on Windows)
 ├── docs/
 │   ├── 00_INITIAL_ANALYSIS.md          # full A–H analysis (RU): product, architecture, stack, MVP, roadmap, risks
 │   ├── 01_VISUAL_SYSTEM.md             # visual system, states, motion, haptics, accessibility, QA (RU)
@@ -146,19 +156,19 @@ Haptics bridge for native shells: `window.AKCO_NATIVE = { haptic(kind, pattern) 
 
 1. Connect `frontend/` to `/ws/agent`: backend events (`status`, `permission_request`, `response`, `error`) drive the 7-state FSM; keep the demo mode as an explicit fallback when the socket is unavailable.
 2. Bring back settings (provider, model, voice, personality, Mister/Missis) and the permission card (Approve / Deny) in the new design.
-3. Make the backend runnable: Python 3.12, `pytest` green, `LocalMemoryStore` wired into the WebSocket loop, streaming tokens.
-4. Tauri 2 shell + Python sidecar spike, then measure real macOS GPU frame rate, latency, and native haptics.
+3. Finish the backend runtime: `LocalMemoryStore` and TTS wired into the WebSocket loop, streaming tokens, tool bridge for the Ollama provider (server already runs locally: `start-akco.ps1`, `pytest` green).
+4. Tauri 2 shell + Python sidecar spike, then measure real GPU frame rate, latency, and native haptics on macOS and Windows.
 5. Only then: voice (Stage 3) and memory/tools (Stage 4) per `docs/02_VOICE_MEMORY_TOOLS_PROMPTS.md`.
 
 ## Tech stack
 
 | Layer | Technology | Why |
 | :--- | :--- | :--- |
-| **Desktop Shell** | **Tauri v2** (Rust + WebView) *(planned)* | Lightweight (~10 MB vs Electron's ~150 MB), native macOS permissions, fast IPC |
+| **Desktop Shell** | **Tauri v2** (Rust + WebView) *(planned)* | Lightweight (~10 MB vs Electron's ~150 MB), native OS permissions, fast IPC |
 | **UI & 3D Entity** | **TypeScript + Vite + Three.js** (visual prototype); React when the settings/history UI grows | The 3D scene is imperative and does not need a React reconciler; zero extra abstraction in the prototype |
-| **Agent Core & AI** | **Python 3.12 + FastAPI + WebSockets** (sidecar) | Best ecosystem for LLM/STT/TTS and macOS automation |
+| **Agent Core & AI** | **Python 3.12 + FastAPI + WebSockets** (sidecar) | Best ecosystem for LLM/STT/TTS and OS automation |
 | **Local Memory** | **SQLite** (WAL) + FTS5 → `sqlite-vec` | One local file, zero admin, local-first by default |
-| **OS Control (macOS)** | **Python + AppleScript / `osascript` / `pyobjc`** | Native file ops, app launching, screen context |
+| **OS Control** | **Python stdlib + `send2trash`** now; AppleScript / `osascript` / `pyobjc` (macOS) and PowerShell / Win32 (Windows) for later actions | File/disk/notes tools already work on Windows and macOS; deeper OS control is platform-specific |
 | **Local inference** | **Ollama** (dev) / **llama.cpp** (embedded) | Offline-capable mode without vendor lock-in |
 
 Details, alternatives and verified licence notes: [`docs/00_INITIAL_ANALYSIS.md`](docs/00_INITIAL_ANALYSIS.md) (section C).
