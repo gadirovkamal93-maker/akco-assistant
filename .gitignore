@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# Node / Frontend / Tauri
+node_modules/
+dist/
+frontend/src-tauri/target/
+
+# Local Data & Logs
+*.db
+*.sqlite3
+data/
+logs/
+
+# macOS
+.DS_Store
