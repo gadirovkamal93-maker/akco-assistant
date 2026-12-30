@@ -1,21 +1,153 @@
 import asyncio
 import os
+from pathlib import Path
+
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from app.core.agent import AgentSession
 from app.core.permissions import PermissionRequest
 from app.core.persona import (
     PERSONALITY_PRESETS,
     VOICE_PRESETS,
+    Honorific,
     PersonalityId,
     UserProfile,
     VoiceArchetypeId,
 )
-from app.llm.base import ModelVendor
+from app.llm.base import LLMProvider, ModelVendor
 from app.llm.providers import OllamaProvider, create_provider
+from app.memory.store import LocalMemoryStore
 from app.skills.registry import DEFAULT_SKILLS
 
 app = FastAPI(title="AKCO Agent Core", version="0.1.0")
 default_profile = UserProfile()
+
+DEFAULT_MODELS: dict[ModelVendor, str] = {
+    ModelVendor.OPENAI: "gpt-4o-mini",
+    ModelVendor.CLAUDE: "claude-3-5-sonnet-latest",
+    ModelVendor.GEMINI: "gemini-2.0-flash",
+    ModelVendor.OLLAMA: "llama3.2",
+}
+VENDOR_LABELS: dict[ModelVendor, str] = {
+    ModelVendor.OPENAI: "OpenAI",
+    ModelVendor.CLAUDE: "Claude",
+    ModelVendor.GEMINI: "Gemini",
+    ModelVendor.OLLAMA: "Ollama (локально)",
+}
+
+_memory_stores: dict[Path, LocalMemoryStore] = {}
+
+
+def get_memory() -> LocalMemoryStore:
+    """Local-first SQLite store; location can be overridden with AKCO_DATA_DIR."""
+    data_dir = Path(os.getenv("AKCO_DATA_DIR", str(Path.home() / ".akco")))
+    db_path = (data_dir / "memory.db").resolve()
+    store = _memory_stores.get(db_path)
+    if store is None:
+        store = LocalMemoryStore(db_path)
+        _memory_stores[db_path] = store
+    return store
+
+
+def _profile_payload(profile: UserProfile) -> dict:
+    return {
+        "name": profile.name,
+        "honorific": profile.honorific.value,
+        "language": profile.language,
+        "personality": profile.personality.value,
+        "voice": profile.voice.value,
+    }
+
+
+def _presets_payload() -> dict:
+    return {
+        "personalities": [p.model_dump(mode="json") for p in PERSONALITY_PRESETS.values()],
+        "voices": [v.model_dump(mode="json") for v in VOICE_PRESETS.values()],
+        "vendors": [
+            {
+                "id": v.value,
+                "label": VENDOR_LABELS.get(v, v.value),
+                "default_model": DEFAULT_MODELS[v],
+                "needs_key": v != ModelVendor.OLLAMA,
+            }
+            for v in ModelVendor
+        ],
+        "honorifics": [{"id": h.value, "label": h.value} for h in Honorific],
+    }
+
+
+def _vendor_env(vendor: ModelVendor) -> tuple[str, str, str]:
+    """Fallback settings from environment variables for a provider."""
+    api_key = os.getenv("AKCO_API_KEY", "")
+    model = os.getenv("AKCO_MODEL", "") or DEFAULT_MODELS[vendor]
+    if vendor == ModelVendor.OLLAMA:
+        base_url = os.getenv("AKCO_OLLAMA_URL", "http://localhost:11434")
+    elif vendor == ModelVendor.OPENAI:
+        base_url = os.getenv("AKCO_OPENAI_BASE_URL", "https://api.openai.com/v1")
+    else:
+        base_url = ""
+    return api_key, model, base_url
+
+
+def _build_provider(
+    vendor: ModelVendor,
+    api_key: str,
+    model: str,
+    base_url: str,
+) -> LLMProvider | None:
+    if vendor != ModelVendor.OLLAMA and not api_key:
+        return None
+    target_model = model or DEFAULT_MODELS[vendor]
+    if vendor == ModelVendor.OLLAMA:
+        return OllamaProvider(
+            base_url=base_url or "http://localhost:11434",
+            default_model=target_model,
+        )
+    provider = create_provider(vendor, api_key, base_url=base_url or None)
+    provider.default_model = target_model
+    return provider
+
+
+def _build_session(
+    vendor: ModelVendor,
+    api_key: str,
+    model: str,
+    base_url: str,
+    profile: UserProfile,
+) -> AgentSession | None:
+    provider = _build_provider(vendor, api_key, model, base_url)
+    if provider is None:
+        return None
+    session = AgentSession(provider=provider, profile=profile)
+    try:
+        session.load_history(get_memory().recent_messages(limit=12))
+    except Exception:
+        # Local memory must never block the agent from starting.
+        pass
+    return session
+
+
+def _info_payload(
+    event_type: str,
+    vendor: ModelVendor,
+    model: str,
+    session: AgentSession | None,
+    profile: UserProfile,
+    llm_error: str = "",
+) -> dict:
+    active_model = getattr(session.provider, "default_model", model) if session else model
+    return {
+        "type": event_type,
+        "entity_state": "idle",
+        "message": f"{profile.honorific.value} {profile.name}, система готова к работе.",
+        "voice": VOICE_PRESETS[profile.voice].model_dump(mode="json"),
+        "personality": PERSONALITY_PRESETS[profile.personality].model_dump(mode="json"),
+        "profile": _profile_payload(profile),
+        "provider": vendor.value,
+        "model": active_model,
+        "llm_ready": session is not None,
+        "llm_error": llm_error,
+        "presets": _presets_payload(),
+    }
 
 
 @app.get("/health")
@@ -23,63 +155,59 @@ async def health() -> dict:
     return {"status": "ok", "version": "0.1.0"}
 
 
+@app.get("/presets")
+async def get_presets() -> dict:
+    return _presets_payload()
+
+
 @app.get("/skills")
 async def get_skills() -> dict:
     return {"skills": [s.model_dump() for s in DEFAULT_SKILLS]}
 
 
-@app.get("/presets")
-async def get_presets() -> dict:
-    return {
-        "personalities": [p.model_dump() for p in PERSONALITY_PRESETS.values()],
-        "voices": [v.model_dump() for v in VOICE_PRESETS.values()],
-    }
-
-
 @app.websocket("/ws/agent")
 async def agent_socket(websocket: WebSocket) -> None:
     await websocket.accept()
+
     vendor_name = os.getenv("AKCO_VENDOR", "openai")
-    api_key = os.getenv("AKCO_API_KEY", "")
-    vendor = ModelVendor(vendor_name)
+    try:
+        vendor = ModelVendor(vendor_name)
+    except ValueError:
+        # Unknown provider names fall back to the keyless-safe default.
+        vendor = ModelVendor.OPENAI
+
+    env_key, model, base_url = _vendor_env(vendor)
+    api_key = env_key
+    keys: dict[str, str] = {vendor.value: env_key} if env_key else {}
     profile = default_profile.model_copy()
+    session = _build_session(vendor, api_key, model, base_url, profile)
+    llm_error = (
+        ""
+        if session
+        else "API-ключ не задан для выбранного провайдера. Укажите его в настройках."
+    )
 
-    await websocket.send_json({
-        "type": "ready",
-        "entity_state": "idle",
-        "message": f"{profile.honorific.value} {profile.name}, система готова к работе.",
-        "voice": VOICE_PRESETS[profile.voice].model_dump(),
-        "personality": PERSONALITY_PRESETS[profile.personality].model_dump(),
-    })
+    await websocket.send_json(_info_payload("ready", vendor, model, session, profile, llm_error))
 
-    if vendor == ModelVendor.OLLAMA:
-        # Local model via Ollama: no API key needed.
-        provider = OllamaProvider(
-            base_url=os.getenv("AKCO_OLLAMA_URL", "http://localhost:11434"),
-            default_model=os.getenv("AKCO_MODEL", "llama3.2"),
-        )
-        session = AgentSession(provider=provider, profile=profile)
-    elif api_key:
-        provider = create_provider(vendor, api_key)
-        if os.getenv("AKCO_MODEL"):
-            provider.default_model = os.getenv("AKCO_MODEL", "")
-        session = AgentSession(provider=provider, profile=profile)
-    else:
-        session = None
     pending_permissions: dict[str, asyncio.Future[bool]] = {}
+    tasks: set[asyncio.Task] = set()
 
     async def ask_permission(req: PermissionRequest) -> bool:
         fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
         pending_permissions[req.request_id] = fut
         try:
             return await asyncio.wait_for(fut, timeout=120.0)
-        except asyncio.TimeoutError:
+        except (asyncio.TimeoutError, asyncio.CancelledError):
             return False
         finally:
             pending_permissions.pop(req.request_id, None)
 
     async def emit_event(event: dict) -> None:
-        await websocket.send_json(event)
+        try:
+            await websocket.send_json(event)
+        except Exception:
+            # Socket closed while a background turn was still finishing.
+            pass
 
     try:
         while True:
@@ -87,32 +215,125 @@ async def agent_socket(websocket: WebSocket) -> None:
             msg_type = data.get("type", "chat")
 
             if msg_type == "permission_response":
-                req_id = data.get("request_id", "")
-                if req_id in pending_permissions and not pending_permissions[req_id].done():
-                    pending_permissions[req_id].set_result(bool(data.get("approved", False)))
+                req_id = str(data.get("request_id", ""))
+                fut = pending_permissions.get(req_id)
+                if fut is not None and not fut.done():
+                    fut.set_result(bool(data.get("approved", False)))
+                continue
+
+            if msg_type == "configure":
+                try:
+                    new_vendor = ModelVendor(str(data.get("vendor", vendor.value)))
+                except ValueError:
+                    await websocket.send_json({
+                        "type": "error",
+                        "entity_state": "error",
+                        "message": "Неизвестный провайдер модели.",
+                    })
+                    continue
+
+                _env_key, _env_model, env_base = _vendor_env(new_vendor)
+                # Only keys explicitly supplied for this vendor (or entered for it in
+                # this session) are used. AKCO_API_KEY belongs to the startup vendor
+                # and must never be sent to a different provider.
+                new_key = str(data.get("api_key") or "").strip() or keys.get(new_vendor.value, "")
+                new_model = str(data.get("model") or "").strip() or DEFAULT_MODELS[new_vendor]
+                requested_base = str(data.get("base_url") or "").strip()
+                if new_vendor in (ModelVendor.OLLAMA, ModelVendor.OPENAI):
+                    new_base = requested_base or (env_base if new_vendor != vendor else base_url) or env_base
+                else:
+                    new_base = ""
+
+                new_session = _build_session(new_vendor, new_key, new_model, new_base, profile)
+                vendor = new_vendor
+                api_key = new_key
+                model = new_model
+                base_url = new_base
+                session = new_session
+                if new_key:
+                    keys[new_vendor.value] = new_key
+                llm_error = (
+                    ""
+                    if session
+                    else "API-ключ не задан для выбранного провайдера. Укажите его в настройках."
+                )
+                await websocket.send_json(
+                    _info_payload("configured", vendor, model, session, profile, llm_error)
+                )
                 continue
 
             if msg_type == "update_profile":
-                if "personality" in data:
-                    profile.personality = PersonalityId(data["personality"])
-                if "voice" in data:
-                    profile.voice = VoiceArchetypeId(data["voice"])
+                try:
+                    if "personality" in data:
+                        profile.personality = PersonalityId(data["personality"])
+                    if "voice" in data:
+                        profile.voice = VoiceArchetypeId(data["voice"])
+                    if "honorific" in data:
+                        profile.honorific = Honorific(data["honorific"])
+                    if "name" in data and str(data["name"]).strip():
+                        profile.name = str(data["name"]).strip()[:60]
+                except ValueError:
+                    await websocket.send_json({
+                        "type": "error",
+                        "entity_state": "error",
+                        "message": "Недопустимое значение настроек профиля.",
+                    })
+                    continue
+                if session is not None:
+                    session.update_profile(profile)
                 await websocket.send_json({
                     "type": "profile_updated",
-                    "voice": VOICE_PRESETS[profile.voice].model_dump(),
-                    "personality": PERSONALITY_PRESETS[profile.personality].model_dump(),
+                    "voice": VOICE_PRESETS[profile.voice].model_dump(mode="json"),
+                    "personality": PERSONALITY_PRESETS[profile.personality].model_dump(mode="json"),
+                    "profile": _profile_payload(profile),
                 })
                 continue
 
-            user_text = data.get("text", "")
-            if not session:
+            user_text = str(data.get("text", "")).strip()
+            if not user_text:
+                continue
+            if session is None:
                 await websocket.send_json({
                     "type": "error",
                     "entity_state": "error",
-                    "message": "API-ключ не задан (AKCO_API_KEY). Укажите ключ в настройках.",
+                    "message": llm_error or "Модель не настроена. Откройте настройки.",
                 })
                 continue
 
-            asyncio.create_task(session.run_turn(user_text, ask_permission, emit_event))
+            active_session = session
+
+            async def run_and_persist(text: str = user_text, sess: AgentSession = active_session) -> None:
+                audit_before = len(sess.audit_log)
+                try:
+                    reply = await sess.run_turn(text, ask_permission, emit_event)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # keep the socket alive on unexpected failures
+                    await emit_event({
+                        "type": "error",
+                        "entity_state": "error",
+                        "message": f"Внутренняя ошибка ядра: {exc}",
+                    })
+                    return
+                try:
+                    memory = get_memory()
+                    memory.add_message("user", text)
+                    memory.add_message("assistant", reply)
+                    for entry in sess.audit_log[audit_before:]:
+                        memory.log_action(entry)
+                except Exception:
+                    # Persistence is best-effort; the conversation already succeeded.
+                    pass
+
+            task = asyncio.create_task(run_and_persist())
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+
     except WebSocketDisconnect:
         pass
+    finally:
+        for fut in pending_permissions.values():
+            if not fut.done():
+                fut.set_result(False)
+        for task in tasks:
+            task.cancel()

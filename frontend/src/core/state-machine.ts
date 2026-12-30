@@ -1,6 +1,6 @@
 import type { AgentState } from './states';
 
-export type TransitionReason = 'user' | 'demo' | 'native' | 'idle-timeout';
+export type TransitionReason = 'user' | 'demo' | 'native' | 'idle-timeout' | 'agent';
 
 export interface StateChangeEvent {
   type: 'change';

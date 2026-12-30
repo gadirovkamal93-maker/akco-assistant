@@ -39,6 +39,16 @@ TOOL_ARG_SCHEMAS: dict[str, type[BaseModel]] = {
 }
 
 
+def tool_parameter_schema(tool_name: str) -> dict:
+    """JSON schema for a tool's arguments, shared by every LLM provider adapter."""
+    model = TOOL_ARG_SCHEMAS.get(tool_name)
+    if model is None:
+        return {"type": "object", "properties": {}, "additionalProperties": True}
+    schema = model.model_json_schema()
+    schema.pop("title", None)
+    return schema
+
+
 def validate_tool_arguments(tool_name: str, raw_args: dict) -> tuple[bool, dict | str]:
     schema = TOOL_ARG_SCHEMAS.get(tool_name)
     if not schema:

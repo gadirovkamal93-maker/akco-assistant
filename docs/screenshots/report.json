@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-28T22:11:14.664Z",
+  "generatedAt": "2026-12-30T23:36:36.507Z",
   "baseUrl": "http://127.0.0.1:4173/",
   "browser": {
     "executablePath": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
@@ -25,7 +25,8 @@
         "at": 0,
         "transport": "none"
       },
-      "transitions": 0
+      "transitions": 0,
+      "connection": "disconnected"
     },
     "desktopFinal": {
       "state": "idle",
@@ -33,10 +34,11 @@
       "hapticsSupported": true,
       "lastHaptic": {
         "kind": "tap",
-        "at": 107375.10000000056,
+        "at": 158338.6000000001,
         "transport": "vibration"
       },
-      "transitions": 29
+      "transitions": 29,
+      "connection": "disconnected"
     },
     "mobile": {
       "state": "response",
@@ -44,10 +46,11 @@
       "hapticsSupported": true,
       "lastHaptic": {
         "kind": "success",
-        "at": 93285.79999999981,
+        "at": 139293.59999999963,
         "transport": "vibration"
       },
-      "transitions": 10
+      "transitions": 10,
+      "connection": "disconnected"
     }
   },
   "checks": {
@@ -131,12 +134,12 @@
       ],
       "withNative": {
         "kind": "success",
-        "at": 107373.60000000056,
+        "at": 158335.8999999999,
         "transport": "native"
       },
       "withoutNative": {
         "kind": "error",
-        "at": 107373.60000000056,
+        "at": 158336,
         "transport": "vibration"
       },
       "supported": true
@@ -160,10 +163,11 @@
       "hapticsSupported": true,
       "lastHaptic": {
         "kind": "thinking",
-        "at": 6156.799999999814,
+        "at": 7469.0999999996275,
         "transport": "vibration"
       },
-      "transitions": 1
+      "transitions": 1,
+      "connection": "disconnected"
     }
   },
   "states": {

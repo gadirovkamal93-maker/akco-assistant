@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "AKCO frontend — visual identity, 3D entity, state machine and haptics prototype (Stages 1–2)",
+  "description": "AKCO frontend — 3D entity, 7-state machine, Liquid Glass UI and live Agent Core bridge over /ws/agent",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",

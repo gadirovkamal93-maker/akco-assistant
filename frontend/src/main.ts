@@ -5,6 +5,8 @@ import './styles/app.css';
 import { AgentStateMachine } from './core/state-machine';
 import { HAPTIC_KINDS, Haptics, type HapticKind } from './core/haptics';
 import { isAgentState, type AgentState } from './core/states';
+import { AgentClient, resolveAgentUrl } from './core/agent-client';
+import { SpeechSpeaker } from './core/speech';
 import { AkcoScene } from './scene/AkcoScene';
 import { App } from './ui/App';
 import type { AkcoPublicApi } from './types';
@@ -13,6 +15,7 @@ const VERSION = '0.1.0';
 const params = new URLSearchParams(window.location.search);
 const requestedState = params.get('state');
 const initialState: AgentState = isAgentState(requestedState) ? requestedState : 'idle';
+const demoOnly = params.get('demo') === '1';
 
 function showWebGLFallback(uiRoot: HTMLElement, error: unknown): void {
   console.error('[AKCO] WebGL init failed:', error);
@@ -51,7 +54,9 @@ function boot(): void {
 
   const fsm = new AgentStateMachine(initialState);
   const haptics = new Haptics();
-  const app = new App(uiRoot, { fsm, scene, haptics });
+  const client = new AgentClient(resolveAgentUrl());
+  const speaker = new SpeechSpeaker();
+  const app = new App(uiRoot, { fsm, scene, haptics, client, speaker });
 
   const api: AkcoPublicApi = {
     version: VERSION,
@@ -84,17 +89,30 @@ function boot(): void {
         hapticsSupported: haptics.supported,
         lastHaptic: { ...haptics.last },
         transitions: fsm.previousEvents.length,
+        connection: client.status,
       };
     },
   };
 
   window.AKCO = api;
+
+  // `?demo=1` keeps the page in standalone demo mode (used by screenshot QA);
+  // otherwise the page connects to the local Agent Core and falls back to the
+  // demo pipeline whenever the core is offline.
+  if (demoOnly) {
+    client.startPaused();
+  } else {
+    client.connect();
+  }
+
   document.documentElement.dataset.ready = 'true';
 
   if (import.meta.env.DEV) {
     console.info(
-      `[AKCO] visual prototype v${VERSION} · demo only: no STT, LLM, TTS, memory or tools are connected. ` +
-        'Use window.AKCO.setState("thinking") from the console to drive the scene.',
+      `[AKCO] v${VERSION} · Agent Core WS: ${client.url} · ` +
+        (demoOnly
+          ? 'standalone demo mode (?demo=1).'
+          : 'live chat when connected; automatic demo fallback while the core is offline.'),
     );
   }
 }

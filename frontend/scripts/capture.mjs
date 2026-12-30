@@ -116,7 +116,10 @@ async function openPage(label, viewport, options = {}) {
     if (msg.type() === 'warning') report.consoleWarnings.push(text);
   });
   page.on('pageerror', (err) => report.pageErrors.push(`[${label}] ${err.message}`));
-  await page.goto(baseUrl, { waitUntil: 'load' });
+  // `?demo=1` disables the WebSocket bridge so screenshot QA stays deterministic
+  // and does not log connection errors when the Agent Core is not running.
+  const targetUrl = `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}demo=1`;
+  await page.goto(targetUrl, { waitUntil: 'load' });
   await page.waitForSelector('html[data-ready="true"]', { timeout: 25000 });
   await settle(page, 10);
   await page.waitForTimeout(900);

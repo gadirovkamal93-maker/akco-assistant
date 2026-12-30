@@ -98,7 +98,11 @@ try {
       npm install
     }
     Write-Host "Opening AKCO visual prototype: $uiUrl"
-    Write-Host 'Note: the visual prototype is a demo and is not connected to the backend yet.'
+    if (Test-Url "$apiUrl/health") {
+      Write-Host 'The UI auto-connects to the Agent Core; text chat, settings and the permission card are live.'
+    } else {
+      Write-Host 'Agent Core is not running: the UI stays in demo mode until it is available.'
+    }
     Write-Host 'Press Ctrl+C to stop.'
     npm run dev -- --open
   } finally {

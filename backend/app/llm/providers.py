@@ -1,43 +1,82 @@
 import json
 import httpx
+from app.core.security import tool_parameter_schema
 from app.llm.base import ChatMessage, LLMError, LLMProvider, LLMResponse, ModelVendor, ToolCallRequest
 
 DEFAULT_TIMEOUT_SEC = 30.0
 
 
+def _openai_tools(tools: dict) -> list[dict]:
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": name,
+                "description": spec["description"],
+                "parameters": tool_parameter_schema(name),
+            },
+        }
+        for name, spec in tools.items()
+    ]
+
+
+def _openai_messages(messages: list[ChatMessage]) -> list[dict]:
+    out: list[dict] = []
+    for m in messages:
+        if m.role == "assistant" and m.tool_calls:
+            out.append(
+                {
+                    "role": "assistant",
+                    "content": m.content or None,
+                    "tool_calls": [
+                        {
+                            "id": c.id,
+                            "type": "function",
+                            "function": {
+                                "name": c.name,
+                                "arguments": json.dumps(c.arguments, ensure_ascii=False),
+                            },
+                        }
+                        for c in m.tool_calls
+                    ],
+                }
+            )
+        elif m.role == "tool":
+            out.append({"role": "tool", "tool_call_id": m.tool_call_id or "", "content": m.content})
+        else:
+            out.append({"role": m.role, "content": m.content})
+    return out
+
+
 class OpenAIProvider(LLMProvider):
     vendor = ModelVendor.OPENAI
 
-    def __init__(self, api_key: str, default_model: str = "gpt-4o-mini"):
+    def __init__(
+        self,
+        api_key: str,
+        default_model: str = "gpt-4o-mini",
+        base_url: str = "https://api.openai.com/v1",
+    ):
         self.api_key = api_key
         self.default_model = default_model
+        self.base_url = base_url.rstrip("/")
 
     async def generate(
         self,
         messages: list[ChatMessage],
-        tools: list[dict] | None = None,
+        tools: dict | None = None,
         model: str | None = None,
     ) -> LLMResponse:
         payload: dict = {
             "model": model or self.default_model,
-            "messages": [{"role": m.role, "content": m.content} for m in messages],
+            "messages": _openai_messages(messages),
         }
         if tools:
-            payload["tools"] = [
-                {
-                    "type": "function",
-                    "function": {
-                        "name": name,
-                        "description": spec["description"],
-                        "parameters": {"type": "object", "properties": {}, "additionalProperties": True},
-                    },
-                }
-                for name, spec in tools.items()
-            ]
+            payload["tools"] = _openai_tools(tools)
         try:
             async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT_SEC) as client:
                 resp = await client.post(
-                    "https://api.openai.com/v1/chat/completions",
+                    f"{self.base_url}/chat/completions",
                     headers={"Authorization": f"Bearer {self.api_key}"},
                     json=payload,
                 )
@@ -47,14 +86,21 @@ class OpenAIProvider(LLMProvider):
             raise LLMError(f"OpenAI request failed: {exc}") from exc
 
         choice = data["choices"][0]["message"]
-        calls = [
-            ToolCallRequest(
-                id=tc["id"],
-                name=tc["function"]["name"],
-                arguments=json.loads(tc["function"].get("arguments") or "{}"),
+        calls: list[ToolCallRequest] = []
+        for index, tc in enumerate(choice.get("tool_calls") or []):
+            fn = tc.get("function", {})
+            raw_args = fn.get("arguments") or "{}"
+            try:
+                args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+            except json.JSONDecodeError:
+                args = {}
+            calls.append(
+                ToolCallRequest(
+                    id=tc.get("id") or f"call_{index}",
+                    name=fn.get("name", ""),
+                    arguments=args if isinstance(args, dict) else {},
+                )
             )
-            for tc in choice.get("tool_calls", [])
-        ]
         usage = data.get("usage", {})
         return LLMResponse(
             content=choice.get("content") or "",
@@ -62,6 +108,34 @@ class OpenAIProvider(LLMProvider):
             input_tokens=usage.get("prompt_tokens", 0),
             output_tokens=usage.get("completion_tokens", 0),
         )
+
+
+def _claude_messages(messages: list[ChatMessage]) -> list[dict]:
+    chat: list[dict] = []
+    for m in messages:
+        if m.role == "system":
+            continue
+        if m.role == "assistant":
+            blocks: list[dict] = []
+            if m.content:
+                blocks.append({"type": "text", "text": m.content})
+            for c in m.tool_calls:
+                blocks.append({"type": "tool_use", "id": c.id, "name": c.name, "input": c.arguments})
+            chat.append({"role": "assistant", "content": blocks or [{"type": "text", "text": ""}]})
+        elif m.role == "tool":
+            block = {
+                "type": "tool_result",
+                "tool_use_id": m.tool_call_id or "",
+                "content": m.content,
+            }
+            # Consecutive tool results belong to a single user turn.
+            if chat and chat[-1]["role"] == "user" and isinstance(chat[-1]["content"], list):
+                chat[-1]["content"].append(block)
+            else:
+                chat.append({"role": "user", "content": [block]})
+        else:
+            chat.append({"role": "user", "content": m.content})
+    return chat
 
 
 class ClaudeProvider(LLMProvider):
@@ -74,15 +148,14 @@ class ClaudeProvider(LLMProvider):
     async def generate(
         self,
         messages: list[ChatMessage],
-        tools: list[dict] | None = None,
+        tools: dict | None = None,
         model: str | None = None,
     ) -> LLMResponse:
         system_parts = [m.content for m in messages if m.role == "system"]
-        chat_msgs = [{"role": m.role, "content": m.content} for m in messages if m.role != "system"]
         payload: dict = {
             "model": model or self.default_model,
             "max_tokens": 1024,
-            "messages": chat_msgs,
+            "messages": _claude_messages(messages),
         }
         if system_parts:
             payload["system"] = "\n".join(system_parts)
@@ -91,7 +164,7 @@ class ClaudeProvider(LLMProvider):
                 {
                     "name": name,
                     "description": spec["description"],
-                    "input_schema": {"type": "object", "properties": {}, "additionalProperties": True},
+                    "input_schema": tool_parameter_schema(name),
                 }
                 for name, spec in tools.items()
             ]
@@ -132,6 +205,42 @@ class ClaudeProvider(LLMProvider):
         )
 
 
+def _gemini_contents(messages: list[ChatMessage]) -> list[dict]:
+    contents: list[dict] = []
+    for m in messages:
+        if m.role == "system":
+            continue
+        if m.role == "assistant":
+            parts: list[dict] = []
+            if m.content:
+                parts.append({"text": m.content})
+            for c in m.tool_calls:
+                parts.append({"functionCall": {"name": c.name, "args": c.arguments}})
+            contents.append({"role": "model", "parts": parts or [{"text": ""}]})
+        elif m.role == "tool":
+            try:
+                payload = json.loads(m.content)
+            except json.JSONDecodeError:
+                payload = {"result": m.content}
+            part = {
+                "functionResponse": {
+                    "name": m.name or "tool",
+                    "response": payload if isinstance(payload, dict) else {"result": payload},
+                }
+            }
+            if (
+                contents
+                and contents[-1]["role"] == "user"
+                and any("functionResponse" in p for p in contents[-1]["parts"])
+            ):
+                contents[-1]["parts"].append(part)
+            else:
+                contents.append({"role": "user", "parts": [part]})
+        else:
+            contents.append({"role": "user", "parts": [{"text": m.content}]})
+    return contents
+
+
 class GeminiProvider(LLMProvider):
     vendor = ModelVendor.GEMINI
 
@@ -142,22 +251,27 @@ class GeminiProvider(LLMProvider):
     async def generate(
         self,
         messages: list[ChatMessage],
-        tools: list[dict] | None = None,
+        tools: dict | None = None,
         model: str | None = None,
     ) -> LLMResponse:
         target_model = model or self.default_model
         system_parts = [m.content for m in messages if m.role == "system"]
-        contents = [
-            {
-                "role": "model" if m.role == "assistant" else "user",
-                "parts": [{"text": m.content}],
-            }
-            for m in messages
-            if m.role != "system"
-        ]
-        payload: dict = {"contents": contents}
+        payload: dict = {"contents": _gemini_contents(messages)}
         if system_parts:
             payload["systemInstruction"] = {"parts": [{"text": "\n".join(system_parts)}]}
+        if tools:
+            payload["tools"] = [
+                {
+                    "functionDeclarations": [
+                        {
+                            "name": name,
+                            "description": spec["description"],
+                            "parameters": tool_parameter_schema(name),
+                        }
+                        for name, spec in tools.items()
+                    ]
+                }
+            ]
         try:
             async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT_SEC) as client:
                 resp = await client.post(
@@ -171,16 +285,52 @@ class GeminiProvider(LLMProvider):
             raise LLMError(f"Gemini request failed: {exc}") from exc
 
         candidates = data.get("candidates", [])
-        text = ""
+        text_parts: list[str] = []
+        calls: list[ToolCallRequest] = []
         if candidates:
             parts = candidates[0].get("content", {}).get("parts", [])
-            text = "".join(p.get("text", "") for p in parts)
+            for index, part in enumerate(parts):
+                if "text" in part:
+                    text_parts.append(part.get("text", ""))
+                elif "functionCall" in part:
+                    fc = part["functionCall"]
+                    calls.append(
+                        ToolCallRequest(
+                            id=f"call_{index}",
+                            name=fc.get("name", ""),
+                            arguments=fc.get("args") or {},
+                        )
+                    )
         usage = data.get("usageMetadata", {})
         return LLMResponse(
-            content=text,
+            content="".join(text_parts),
+            tool_calls=calls,
             input_tokens=usage.get("promptTokenCount", 0),
             output_tokens=usage.get("candidatesTokenCount", 0),
         )
+
+
+def _ollama_messages(messages: list[ChatMessage]) -> list[dict]:
+    out: list[dict] = []
+    for m in messages:
+        if m.role == "assistant" and m.tool_calls:
+            out.append(
+                {
+                    "role": "assistant",
+                    "content": m.content,
+                    "tool_calls": [
+                        {"function": {"name": c.name, "arguments": c.arguments}} for c in m.tool_calls
+                    ],
+                }
+            )
+        elif m.role == "tool":
+            item: dict = {"role": "tool", "content": m.content}
+            if m.name:
+                item["tool_name"] = m.name
+            out.append(item)
+        else:
+            out.append({"role": m.role, "content": m.content})
+    return out
 
 
 class OllamaProvider(LLMProvider):
@@ -193,14 +343,16 @@ class OllamaProvider(LLMProvider):
     async def generate(
         self,
         messages: list[ChatMessage],
-        tools: list[dict] | None = None,
+        tools: dict | None = None,
         model: str | None = None,
     ) -> LLMResponse:
         payload: dict = {
             "model": model or self.default_model,
-            "messages": [{"role": m.role, "content": m.content} for m in messages],
+            "messages": _ollama_messages(messages),
             "stream": False,
         }
+        if tools:
+            payload["tools"] = _openai_tools(tools)
         try:
             async with httpx.AsyncClient(timeout=60.0) as client:
                 resp = await client.post(f"{self.base_url}/api/chat", json=payload)
@@ -210,20 +362,44 @@ class OllamaProvider(LLMProvider):
             raise LLMError(f"Ollama request failed: {exc}") from exc
 
         msg = data.get("message", {})
+        calls: list[ToolCallRequest] = []
+        for index, tc in enumerate(msg.get("tool_calls") or []):
+            fn = tc.get("function", {})
+            args = fn.get("arguments", {})
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except json.JSONDecodeError:
+                    args = {}
+            calls.append(
+                ToolCallRequest(
+                    id=tc.get("id") or f"call_{index}",
+                    name=fn.get("name", ""),
+                    arguments=args if isinstance(args, dict) else {},
+                )
+            )
         return LLMResponse(
             content=msg.get("content", ""),
+            tool_calls=calls,
             input_tokens=data.get("prompt_eval_count", 0),
             output_tokens=data.get("eval_count", 0),
         )
 
 
-def create_provider(vendor: ModelVendor, api_key: str = "") -> LLMProvider:
+def create_provider(
+    vendor: ModelVendor,
+    api_key: str = "",
+    base_url: str | None = None,
+) -> LLMProvider:
     if vendor == ModelVendor.OPENAI:
-        return OpenAIProvider(api_key)
+        return OpenAIProvider(
+            api_key,
+            base_url=base_url or "https://api.openai.com/v1",
+        )
     if vendor == ModelVendor.CLAUDE:
         return ClaudeProvider(api_key)
     if vendor == ModelVendor.GEMINI:
         return GeminiProvider(api_key)
     if vendor == ModelVendor.OLLAMA:
-        return OllamaProvider()
+        return OllamaProvider(base_url=base_url or "http://localhost:11434")
     raise ValueError(f"Unsupported vendor: {vendor}")

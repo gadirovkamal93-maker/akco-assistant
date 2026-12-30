@@ -4,17 +4,17 @@
 
 **One Agent. One Interface. Your Digital World.**
 
-## Status (28.12.2026)
+## Status (31.12.2026)
 
 | Layer | State |
 | :--- | :--- |
-| **Frontend — visual identity, 3D entity, states, haptics** (`frontend/`) | ✅ Working demo prototype: 7-state FSM, Three.js scene, Liquid Glass UI, responsive layout, reduced motion, haptic vocabulary, icons, 24 QA screenshots. **Not yet connected to the backend** — voice/LLM/memory/tools are demo-only and labelled as such in the UI. |
-| **Backend — Agent Core** (`backend/`) | 🟡 Runs on Windows: FastAPI + WebSocket, permission gate, 4 LLM adapters, platform-aware tools (notes/search/read, **Windows Recycle Bin** / macOS Trash, disk usage), built-in TTS (macOS `say` / **Windows SAPI**), SQLite store. `pytest`: **11 passed** on Windows; live chat via local Ollama verified (`ready → thinking → response`). Not wired into the WebSocket loop yet: `LocalMemoryStore`, TTS, the Ollama tool bridge (Ollama answers text only). Tools work end-to-end only with OpenAI/Claude/Gemini API keys, which were not tested. |
+| **Frontend — visual identity, 3D entity, states, haptics + live Agent Core bridge** (`frontend/`) | ✅ 7-state FSM, Three.js scene, Liquid Glass UI, responsive layout, reduced motion, haptic vocabulary, icons, 24 QA screenshots. **Connected to the backend over `/ws/agent`**: text chat, real `thinking → working → response / error` events, permission card (Approve / Deny), settings sheet (provider, model, API key, Mister/Missis, personality, voice, browser speech toggle), connection status pill, reconnect with backoff. Falls back to the labelled demo pipeline when the core is offline; `?demo=1` forces standalone demo mode. |
+| **Backend — Agent Core** (`backend/`) | ✅ Runs on Windows (macOS paths kept): FastAPI + WebSocket `/ws/agent`, 4 LLM adapters with tool-calling (OpenAI, Claude, Gemini, Ollama), permission gate with timeout + audit log, platform-aware tools (notes, search/read, disk usage, **Windows Recycle Bin** / macOS Trash), `LocalMemoryStore` (SQLite history + audit log, seeded into new sessions), `/presets`, `/skills`. `pytest`: **21 passed** on Windows. Live browser E2E against a scripted OpenAI-compatible server verified approve/deny, key errors, settings and history after reload. Not wired yet: token streaming, STT, server TTS in the socket loop, live calls to real Claude/Gemini/OpenAI keys. |
 | **Desktop shell (Tauri 2), native haptics, macOS packaging** | ❌ Not started. |
 
 This branch (`feat/visual-prototype-stage1`) replaces the earlier inline-styled React mock in `frontend/` with the
-Stage 1–2 visual prototype (it stays in git history). Its mock-only panels (voice/persona/model selects, skills
-list, confirm gate) return in the new design during Stage 1 wiring, connected to real backend events.
+visual prototype (it stays in git history). Its mock-only panels now return live in the new design: the settings
+sheet and the permission card are connected to real backend events.
 
 | Desktop — Idle | Desktop — Thinking | Desktop — Error |
 | :---: | :---: | :---: |
@@ -61,34 +61,79 @@ environment in `backend\.venv` with `fastapi`, `uvicorn[standard]`, `pydantic`,
 `pydantic-settings`, `httpx`, `send2trash` (and `pytest` for tests), and optionally
 [Ollama](https://ollama.com) with `ollama pull llama3.2` for free local answers.
 With `AKCO_VENDOR=ollama` no `AKCO_API_KEY` is needed; `AKCO_MODEL` overrides the model.
+Ollama is optional and was removed from this PC during a disk cleanup: for local models install
+[Ollama](https://ollama.com) and run `ollama pull llama3.2`, or use any other provider / an
+OpenAI-compatible server via `AKCO_OPENAI_BASE_URL` (for example `http://127.0.0.1:18080/v1`).
+
+Environment variables read by the Agent Core: `AKCO_VENDOR` (`openai` default, `claude`, `gemini`,
+`ollama`), `AKCO_MODEL`, `AKCO_API_KEY` (belongs to the startup vendor only and is never sent to a
+different provider), `AKCO_OPENAI_BASE_URL`, `AKCO_OLLAMA_URL`, and `AKCO_DATA_DIR` (default
+`~/.akco`, SQLite file `memory.db`). API keys typed into the settings sheet stay in backend memory
+for that WebSocket session and are not written to disk or `localStorage`.
+
+When the page opens, the status pill shows the real connection state:
+
+| Pill | Meaning |
+| :--- | :--- |
+| `Демо-режим` | Core is offline (or `?demo=1`): typed requests run the demo pipeline (Thinking → Working → Response, labelled «Демо-ответ») |
+| `Подключение…` | WebSocket is connecting / waiting for the core's `ready` event |
+| `AKCO онлайн` | Core connected and the model is configured — chat, tools, permission card and history are live |
+| `Ядро без ИИ` | Core connected but the provider has no API key: open settings (pill or gear button) and pick a provider / enter a key |
+
+In the browser, `?demo=1` forces standalone demo mode (used by `npm run shots`) and
+`?ws=ws://host:port/ws/agent` overrides the default `ws://127.0.0.1:8000/ws/agent`.
+Logs from `start-akco.ps1` are written to `logs/`.
 
 Platform support in the Agent Core:
 
 - **Tools** (Windows, macOS, Linux): `search_local_files`, `read_local_file`, `save_voice_note`
   (→ `Documents\AKCO_Notes`), `analyze_storage` (disk usage), `move_to_trash` — Windows
   **Recycle Bin** via `send2trash`, macOS `~/.Trash`. Nothing is deleted permanently.
+  `save_voice_note` and `move_to_trash` are `CONFIRM` actions: the UI shows a permission card
+  (Approve / Deny) and the backend waits up to 120 s for the decision.
+- **Memory** (`app/memory/store.py`): `LocalMemoryStore` keeps the conversation (`messages`) and the
+  permission audit log (`audit_log`) in SQLite; a new connection seeds the session with the last
+  12 user/assistant messages. Clearing the history = delete `memory.db`.
 - **Built-in TTS** (`app/voice/engine.py`): macOS `say` or Windows SAPI (`System.Speech`).
   Windows speaks only languages whose voices are installed: this PC has English and German
   voices, **no Russian voice** — `speak_windows()` stays silent for Russian until a Russian
-  speech pack is added (a Russian SAPI voice was not available to test here).
+  speech pack is added. The socket loop does not call SAPI yet; the UI offers optional reply
+  read-aloud through the browser Web Speech API (only if a Russian voice exists there).
 
-> Reminder: the visual prototype is still a demo — it does not consume backend events yet.
-> The Agent Core answers over the WebSocket `/ws/agent` (text only; the Ollama provider does not
-> pass tools to the model yet). Logs are written to `logs/`.
+### Agent Core WebSocket protocol (`/ws/agent`)
+
+Server → client: `ready` / `configured` (`provider`, `model`, `llm_ready`, `llm_error`, `profile`,
+`voice`, `personality`, `presets`), `status` (`entity_state: "thinking" | "working"`, optional
+`tool`), `permission_request` (`request: {request_id, action_name, description, parameters,
+risk_level}`), `response` (`message`, `tokens_used`), `error` (`message`), `profile_updated`
+(`voice`, `personality`, `profile`).
+
+Client → server: `{type:"chat", text}`, `{type:"permission_response", request_id, approved}`,
+`{type:"configure", vendor, model?, api_key?, base_url?}`, `{type:"update_profile",
+personality?, voice?, honorific?, name?}`.
+
+A confirmed tool turn emits `thinking → permission_request → working → thinking → response`;
+a denied permission is returned to the model as `Denied by user`, so it answers truthfully
+without executing the action. `awaiting_permission` is shown in the UI as `working` plus the
+permission card. A missing API key produces an `error` event that is displayed in the reply card
+and the pill switches to `Ядро без ИИ`.
 
 ### Controls
 
 | Input | Action |
 | :--- | :--- |
-| `1` … `5` | Idle · Listening · Thinking · Error · Response |
+| `1` … `5` | Idle · Listening · Thinking · Error · Response (state preview; rail/keyboard switching is ignored while a live turn is running) |
 | `W` (or Cyrillic `ц`) | Working (tool execution mode) |
 | `0` | Deep Sleep / wake up (Wake-Up Sweep) |
 | `[` / `]` or arrow keys | Cycle through all seven states |
-| `Escape` | Close reply card → stop the demo microphone → close the rail → return to Idle |
-| Typed text + `Enter` / send button | Demo pipeline: Thinking (1.35 s) → Working (1.35 s) → Response with a clearly labelled demo answer |
-| Microphone button | Demo Listening mode (no real audio capture) |
+| `Escape` | Close settings → deny a pending permission request → close the mobile rail → cancel the demo pipeline / close the reply card → Idle |
+| Typed text + `Enter` / send button | With the core connected: live chat through `/ws/agent`. Offline: demo pipeline — Thinking (1.35 s) → Working (1.35 s) → Response, labelled «Демо-ответ» |
+| Microphone button | Disabled while the core is connected (STT not wired yet); offline: demo Listening mode (no real audio capture) |
+| Gear button / connected pill | Settings sheet: provider, model, API key, Mister/Missis, personality, voice, read-aloud toggle |
+| Offline pill | Reconnect to the Agent Core |
 | Moon button | Sleep / wake |
 | `?state=thinking` | Initial state for screenshots/debugging |
+| `?demo=1` / `?ws=…` | Force standalone demo mode / override the WebSocket URL |
 
 ### Public API
 
@@ -99,7 +144,7 @@ window.AKCO = {
   getState(): AgentState,
   pushAudioLevel(level: number): void,   // 0..1 external audio level -> scene reactivity
   fireHaptic(kind: HapticKind): void,
-  getDiagnostics(): { state; reducedMotion; hapticsSupported; lastHaptic; transitions },
+  getDiagnostics(): { state; reducedMotion; hapticsSupported; lastHaptic; transitions; connection },
 };
 ```
 
@@ -108,32 +153,34 @@ Haptics bridge for native shells: `window.AKCO_NATIVE = { haptic(kind, pattern) 
 
 ### What works vs. what is demo
 
-| Works ✅ | Demo / not implemented ❌ |
+| Works ✅ | Not implemented / demo only ❌ |
 | :--- | :--- |
-| Three.js scene (WebGL2): parametric four-lobed shell, liquid-chrome core, contour with sweep shader, eyes, orbit lines, ripples, response halo, starfield, bloom, PMREM studio | Real voice input/output (STT/TTS), LLM, memory, tools, WebSocket to backend |
-| 7-state FSM, damped transitions, Wake-Up Sweep, reduced motion, WebGL fallback | Physical haptics on a device (only the vocabulary/bridge/transport is tested) |
-| Liquid Glass UI: top bar, editorial block, state rail with sliding lens, dock, reply card, mobile overlay | Native shells (Tauri/iOS/Android), real agent status (demo runs on timers) |
-| Icons 64/180/512 px, responsive 390/820/1440 px, keyboard, `?state=` | GPU performance/native haptics/microphone — not verified (screenshots: headless Edge + SwiftShader) |
+| Three.js scene (WebGL2): parametric four-lobed shell, liquid-chrome core, contour with sweep shader, eyes, orbit lines, ripples, response halo, starfield, bloom, PMREM studio | Real voice input (STT): the mic button is disabled while the core is connected |
+| 7-state FSM, damped transitions, Wake-Up Sweep, reduced motion, WebGL fallback | Token streaming: live replies arrive as one `response` event |
+| Liquid Glass UI: top bar with real connection pill, editorial block, state rail with sliding lens, dock, reply card, settings sheet, permission card, mobile overlay | Server-side TTS in the socket loop (browser Web Speech read-aloud is optional and needs a matching voice; this PC has no Russian SAPI voice) |
+| Live Agent Core bridge: text chat, real `thinking / working / response / error` events, Approve/Deny permission card, settings (provider, model, API key, honorific, personality, voice), reconnect with backoff, labelled demo fallback | Live calls to real Claude / Gemini / OpenAI keys — adapters and message formats are unit-tested, the loop was live-tested against an OpenAI-compatible server only |
+| Local memory: SQLite conversation history (last 12 messages seed a new session), preference persistence in `localStorage`, permission audit log | Physical haptics on a device (only the vocabulary/bridge/transport is tested) |
+| Icons 64/180/512 px, responsive 390/820/1440 px, keyboard, `?state=`, `?demo=1`, `?ws=` | Native shells (Tauri/iOS/Android); GPU performance — not verified (screenshots: headless Edge + SwiftShader) |
 
 ## Repository structure
 
 ```text
 .
-├── frontend/                 # New visual prototype (Vite 8 + TypeScript 7 + Three.js 0.188)
-│   ├── src/core/             # 7 states, FSM, haptics vocabulary
+├── frontend/                 # Visual prototype + live Agent Core bridge (Vite 8 + TypeScript 7 + Three.js 0.188)
+│   ├── src/core/             # 7 states, FSM, haptics vocabulary, AgentClient (WebSocket), SpeechSpeaker
 │   ├── src/scene/            # AkcoScene, LobedSurface, OutlineTube, Eyes, WaveField, StudioEnvironment
-│   ├── src/ui/               # App shell, demo pipeline, rail lens, reply card
+│   ├── src/ui/               # App shell, live bridge, settings sheet, permission card, demo pipeline, rail lens
 │   ├── src/styles/           # design tokens + layout/glass/responsive CSS
 │   ├── public/               # icon.svg, icon-64/180/512.png
-│   └── scripts/              # capture.mjs (QA + screenshots), render-icons.mjs
-├── backend/                  # FastAPI Agent Core scaffold (not wired to the new frontend yet)
-│   ├── app/core/             # agent loop, permissions, persona, security
-│   ├── app/llm/              # OpenAI, Claude, Gemini, Ollama adapters
-│   ├── app/memory/           # SQLite LocalMemoryStore
+│   └── scripts/              # capture.mjs (QA + screenshots, runs with ?demo=1), render-icons.mjs
+├── backend/                  # FastAPI Agent Core, connected to frontend over /ws/agent
+│   ├── app/core/             # agent loop (tool calls + history), permissions, persona, security
+│   ├── app/llm/              # OpenAI, Claude, Gemini, Ollama adapters with tool-calling
+│   ├── app/memory/           # SQLite LocalMemoryStore (messages + audit log)
 │   ├── app/tools/            # platform-aware tools: system.py (Win/macOS/Linux) + macos.py shim
-│   ├── app/voice/            # TTS: macOS `say` + Windows SAPI (System.Speech)
+│   ├── app/voice/            # TTS: macOS `say` + Windows SAPI (System.Speech), not in socket loop yet
 │   ├── app/skills/           # skills registry
-│   └── tests/                # pytest suite (11 passed on Windows)
+│   └── tests/                # pytest suite (21 passed on Windows)
 ├── docs/
 │   ├── 00_INITIAL_ANALYSIS.md          # full A–H analysis (RU): product, architecture, stack, MVP, roadmap, risks
 │   ├── 01_VISUAL_SYSTEM.md             # visual system, states, motion, haptics, accessibility, QA (RU)
@@ -152,13 +199,22 @@ Haptics bridge for native shells: `window.AKCO_NATIVE = { haptic(kind, pattern) 
 - [`docs/02_VOICE_MEMORY_TOOLS_PROMPTS.md`](docs/02_VOICE_MEMORY_TOOLS_PROMPTS.md) — concrete prompts + code sketches for faster-whisper STT, TTS options and licences, SQLite/FTS5 memory, tool registry with permission gate, and Swift/Kotlin haptic bridges. **Not run.**
 - Existing documents: [`ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`DESIGN_SPEC.md`](docs/DESIGN_SPEC.md), [`ROADMAP.md`](docs/ROADMAP.md), [`TECH_STACK_CATALOG.md`](docs/TECH_STACK_CATALOG.md).
 
-## Next step (Stage 1 — vertical slice)
+## Vertical slice: done and next steps
 
-1. Connect `frontend/` to `/ws/agent`: backend events (`status`, `permission_request`, `response`, `error`) drive the 7-state FSM; keep the demo mode as an explicit fallback when the socket is unavailable.
-2. Bring back settings (provider, model, voice, personality, Mister/Missis) and the permission card (Approve / Deny) in the new design.
-3. Finish the backend runtime: `LocalMemoryStore` and TTS wired into the WebSocket loop, streaming tokens, tool bridge for the Ollama provider (server already runs locally: `start-akco.ps1`, `pytest` green).
-4. Tauri 2 shell + Python sidecar spike, then measure real GPU frame rate, latency, and native haptics on macOS and Windows.
-5. Only then: voice (Stage 3) and memory/tools (Stage 4) per `docs/02_VOICE_MEMORY_TOOLS_PROMPTS.md`.
+Done in this slice:
+
+1. `frontend/` ↔ `/ws/agent`: backend events (`status`, `permission_request`, `response`, `error`, `profile_updated`) drive the 7-state FSM; demo mode stays as the explicit fallback when the socket is unavailable.
+2. Settings sheet (provider, model, API key, Mister/Missis, personality, voice, browser read-aloud) and permission card (Approve / Deny) are live; the permission decision is awaited by the backend (120 s timeout) and audited in SQLite.
+3. Backend runtime: `LocalMemoryStore` history seeding/persistence wired into the WebSocket loop; all four adapters send real tool schemas and tool-call/tool-result messages (including Ollama).
+
+Next, in order:
+
+1. Streaming tokens + TTS polish (browser and/or server voice), then Task History with undo (conversation and audit log are already persisted).
+2. Personality System expansion (wire preset `eye_speed` / `blink_interval_sec` into the scene, store profile in SQLite).
+3. Autonomous Agent Mode.
+4. Skills Marketplace.
+5. Visual Computer Vision.
+6. Alongside: Tauri 2 shell + Python sidecar spike, real GPU frame rate / latency / native haptics measurements, and live tests with real provider keys.
 
 ## Tech stack
 
