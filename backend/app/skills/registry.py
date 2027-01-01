@@ -53,4 +53,20 @@ DEFAULT_SKILLS: list[AgentSkill] = [
         tools=[],
         risk_level=RiskLevel.SAFE,
     ),
+    AgentSkill(
+        id="web_knowledge",
+        name="Web Knowledge & Weather",
+        role="Information Researcher",
+        description="Получение актуальной погоды и энциклопедических справок (люди, персонажи, факты).",
+        tools=["get_weather", "search_knowledge"],
+        risk_level=RiskLevel.SAFE,
+    ),
+    AgentSkill(
+        id="desktop_control",
+        name="Desktop & Window Hands",
+        role="UI Operator",
+        description="Открытие разрешённых приложений и ссылок, клики и ввод текста на экране через Confirm Gate.",
+        tools=["open_url", "open_app", "gui_click", "gui_type"],
+        risk_level=RiskLevel.CONFIRM,
+    ),
 ]

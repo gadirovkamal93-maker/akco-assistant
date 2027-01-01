@@ -30,12 +30,50 @@ class EmptyArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class WeatherArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    city: str = Field(min_length=1, max_length=120)
+
+
+class KnowledgeArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: str = Field(min_length=1, max_length=200)
+    lang: str = Field(default="ru", max_length=10)
+
+
+class OpenUrlArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(min_length=8, max_length=1000)
+
+
+class OpenAppArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    app_name: str = Field(min_length=1, max_length=60)
+
+
+class GuiClickArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    x: int = Field(ge=0, le=10000)
+    y: int = Field(ge=0, le=10000)
+
+
+class GuiTypeArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=500)
+
+
 TOOL_ARG_SCHEMAS: dict[str, type[BaseModel]] = {
     "search_local_files": SearchFilesArgs,
     "read_local_file": ReadFileArgs,
     "analyze_storage": EmptyArgs,
     "save_voice_note": SaveNoteArgs,
     "move_to_trash": TrashArgs,
+    "get_weather": WeatherArgs,
+    "search_knowledge": KnowledgeArgs,
+    "open_url": OpenUrlArgs,
+    "open_app": OpenAppArgs,
+    "gui_click": GuiClickArgs,
+    "gui_type": GuiTypeArgs,
 }
 
 

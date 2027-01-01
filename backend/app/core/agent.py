@@ -6,6 +6,8 @@ from app.core.permissions import ActionAuditEntry, PermissionRequest, RiskLevel
 from app.core.persona import UserProfile, build_system_prompt
 from app.core.security import validate_tool_arguments
 from app.llm.base import ChatMessage, LLMError, LLMProvider
+from app.memory.store import LocalMemoryStore
+from app.tools.desktop import gui_click, gui_type, open_app, open_url
 from app.tools.system import (
     TOOL_REGISTRY,
     analyze_storage,
@@ -14,6 +16,7 @@ from app.tools.system import (
     save_voice_note,
     search_local_files,
 )
+from app.tools.web_knowledge import get_weather, search_knowledge
 
 PermissionCallback = Callable[[PermissionRequest], Awaitable[bool]]
 EventCallback = Callable[[dict], Awaitable[None]]
@@ -28,10 +31,12 @@ class AgentSession:
         provider: LLMProvider,
         profile: UserProfile,
         allowed_roots: list[Path] | None = None,
+        memory_store: LocalMemoryStore | None = None,
     ):
         self.provider = provider
         self.profile = profile
         self.allowed_roots = allowed_roots
+        self.memory_store = memory_store
         self.history: list[ChatMessage] = [
             ChatMessage(
                 role="system",
@@ -45,7 +50,7 @@ class AgentSession:
         self.audit_log: list[ActionAuditEntry] = []
         self.total_tokens: int = 0
 
-    def _execute_tool(self, name: str, args: dict) -> dict:
+    async def _execute_tool(self, name: str, args: dict) -> dict:
         if name == "search_local_files":
             root_str = args.get("root") or str(Path.home() / "Documents")
             return search_local_files(query=args["query"], root=Path(root_str), allowed_roots=self.allowed_roots)
@@ -63,6 +68,18 @@ class AgentSession:
             )
         if name == "move_to_trash":
             return move_to_trash(target=Path(args["target"]), allowed_roots=self.allowed_roots)
+        if name == "get_weather":
+            return await get_weather(city=args["city"])
+        if name == "search_knowledge":
+            return await search_knowledge(query=args["query"], lang=args.get("lang", self.profile.language))
+        if name == "open_url":
+            return open_url(url=args["url"])
+        if name == "open_app":
+            return open_app(app_name=args["app_name"])
+        if name == "gui_click":
+            return gui_click(x=args["x"], y=args["y"])
+        if name == "gui_type":
+            return gui_type(text=args["text"])
         return {"ok": False, "error": f"Unknown tool: {name}"}
 
     async def run_turn(
@@ -76,6 +93,8 @@ class AgentSession:
             return "Достигнут лимит токенов текущей сессии."
 
         self.history.append(ChatMessage(role="user", content=user_text))
+        if self.memory_store:
+            self.memory_store.add_message("user", user_text)
 
         for _step in range(MAX_STEPS_PER_TURN):
             await emit_event({"type": "status", "entity_state": "thinking"})
@@ -89,6 +108,8 @@ class AgentSession:
 
             if not resp.tool_calls:
                 self.history.append(ChatMessage(role="assistant", content=resp.content))
+                if self.memory_store:
+                    self.memory_store.add_message("assistant", resp.content)
                 await emit_event({
                     "type": "response",
                     "entity_state": "response",
@@ -124,18 +145,20 @@ class AgentSession:
                             approved = await ask_permission(req)
 
                         if approved:
-                            result = self._execute_tool(call.name, parsed_or_err)
+                            await emit_event({"type": "status", "entity_state": "working"})
+                            result = await self._execute_tool(call.name, parsed_or_err)
                         else:
                             result = {"ok": False, "error": "Denied by user."}
 
-                        self.audit_log.append(
-                            ActionAuditEntry(
-                                action_name=call.name,
-                                risk_level=risk,
-                                approved=approved,
-                                summary=json.dumps(result, ensure_ascii=False)[:200],
-                            )
+                        entry = ActionAuditEntry(
+                            action_name=call.name,
+                            risk_level=risk,
+                            approved=approved,
+                            summary=json.dumps(result, ensure_ascii=False)[:200],
                         )
+                        self.audit_log.append(entry)
+                        if self.memory_store:
+                            self.memory_store.log_action(entry)
 
                 self.history.append(
                     ChatMessage(role="assistant", content=f"[Tool {call.name}] -> {json.dumps(result, ensure_ascii=False)}")

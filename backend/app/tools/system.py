@@ -146,4 +146,28 @@ TOOL_REGISTRY: dict[str, dict] = {
         "risk": RiskLevel.CONFIRM,
         "description": "Move a file or directory to the OS trash (Windows Recycle Bin / macOS Trash), never permanently delete.",
     },
+    "get_weather": {
+        "risk": RiskLevel.SAFE,
+        "description": "Get current weather for any city (wttr.in).",
+    },
+    "search_knowledge": {
+        "risk": RiskLevel.SAFE,
+        "description": "Look up factual encyclopedia information about people, characters, or topics (Wikipedia).",
+    },
+    "open_url": {
+        "risk": RiskLevel.CONFIRM,
+        "description": "Open an http/https URL in the user's web browser.",
+    },
+    "open_app": {
+        "risk": RiskLevel.CONFIRM,
+        "description": "Open an allowlisted desktop app (calculator, notes, terminal, browser, vscode).",
+    },
+    "gui_click": {
+        "risk": RiskLevel.CONFIRM,
+        "description": "Click at screen coordinates (x, y) on the user's desktop.",
+    },
+    "gui_type": {
+        "risk": RiskLevel.CONFIRM,
+        "description": "Type text into the currently focused window.",
+    },
 }

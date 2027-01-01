@@ -1,6 +1,8 @@
 import asyncio
 import os
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from pathlib import Path
+from app.memory.store import LocalMemoryStore
 from app.core.agent import AgentSession
 from app.core.permissions import PermissionRequest
 from app.core.persona import (
@@ -52,18 +54,19 @@ async def agent_socket(websocket: WebSocket) -> None:
         "personality": PERSONALITY_PRESETS[profile.personality].model_dump(),
     })
 
+    memory_store = LocalMemoryStore(Path.home() / ".akco" / "akco_memory.db")
     if vendor == ModelVendor.OLLAMA:
         # Local model via Ollama: no API key needed.
         provider = OllamaProvider(
             base_url=os.getenv("AKCO_OLLAMA_URL", "http://localhost:11434"),
             default_model=os.getenv("AKCO_MODEL", "llama3.2"),
         )
-        session = AgentSession(provider=provider, profile=profile)
+        session = AgentSession(provider=provider, profile=profile, memory_store=memory_store)
     elif api_key:
         provider = create_provider(vendor, api_key)
         if os.getenv("AKCO_MODEL"):
             provider.default_model = os.getenv("AKCO_MODEL", "")
-        session = AgentSession(provider=provider, profile=profile)
+        session = AgentSession(provider=provider, profile=profile, memory_store=memory_store)
     else:
         session = None
     pending_permissions: dict[str, asyncio.Future[bool]] = {}
