@@ -1,3 +1,4 @@
+import sys
 from enum import Enum
 from pydantic import BaseModel
 
@@ -143,11 +144,19 @@ class UserProfile(BaseModel):
     voice: VoiceArchetypeId = VoiceArchetypeId.ARISTOCRAT
 
 
+def platform_name() -> str:
+    if sys.platform == "win32":
+        return "Windows"
+    if sys.platform == "darwin":
+        return "macOS"
+    return "Linux"
+
+
 def build_system_prompt(profile: UserProfile) -> str:
     address = f"{profile.honorific.value} {profile.name}".strip()
     personality = PERSONALITY_PRESETS[profile.personality]
     return (
-        f"You are AKCO, the user's personal macOS AI assistant. "
+        f"You are AKCO, the user's personal AI assistant on {platform_name()}. "
         f"Always address the user respectfully as '{address}'. "
         f"Respond in '{profile.language}' unless the user switches language. "
         f"Personality style: {personality.style_instruction} "

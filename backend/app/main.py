@@ -11,7 +11,7 @@ from app.core.persona import (
     VoiceArchetypeId,
 )
 from app.llm.base import ModelVendor
-from app.llm.providers import create_provider
+from app.llm.providers import OllamaProvider, create_provider
 from app.skills.registry import DEFAULT_SKILLS
 
 app = FastAPI(title="AKCO Agent Core", version="0.1.0")
@@ -52,7 +52,20 @@ async def agent_socket(websocket: WebSocket) -> None:
         "personality": PERSONALITY_PRESETS[profile.personality].model_dump(),
     })
 
-    session = AgentSession(provider=create_provider(vendor, api_key), profile=profile) if api_key else None
+    if vendor == ModelVendor.OLLAMA:
+        # Local model via Ollama: no API key needed.
+        provider = OllamaProvider(
+            base_url=os.getenv("AKCO_OLLAMA_URL", "http://localhost:11434"),
+            default_model=os.getenv("AKCO_MODEL", "llama3.2"),
+        )
+        session = AgentSession(provider=provider, profile=profile)
+    elif api_key:
+        provider = create_provider(vendor, api_key)
+        if os.getenv("AKCO_MODEL"):
+            provider.default_model = os.getenv("AKCO_MODEL", "")
+        session = AgentSession(provider=provider, profile=profile)
+    else:
+        session = None
     pending_permissions: dict[str, asyncio.Future[bool]] = {}
 
     async def ask_permission(req: PermissionRequest) -> bool:

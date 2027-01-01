@@ -6,9 +6,9 @@ from app.core.permissions import ActionAuditEntry, PermissionRequest, RiskLevel
 from app.core.persona import UserProfile, build_system_prompt
 from app.core.security import validate_tool_arguments
 from app.llm.base import ChatMessage, LLMError, LLMProvider
-from app.tools.macos import (
+from app.tools.system import (
     TOOL_REGISTRY,
-    analyze_macos_storage,
+    analyze_storage,
     move_to_trash,
     read_local_file,
     save_voice_note,
@@ -51,8 +51,8 @@ class AgentSession:
             return search_local_files(query=args["query"], root=Path(root_str), allowed_roots=self.allowed_roots)
         if name == "read_local_file":
             return read_local_file(file_path=Path(args["file_path"]), allowed_roots=self.allowed_roots)
-        if name == "analyze_macos_storage":
-            return analyze_macos_storage()
+        if name == "analyze_storage":
+            return analyze_storage()
         if name == "save_voice_note":
             notes_str = args.get("notes_dir") or str(Path.home() / "Documents" / "AKCO_Notes")
             return save_voice_note(
