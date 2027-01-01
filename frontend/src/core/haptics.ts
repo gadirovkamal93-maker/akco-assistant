@@ -95,7 +95,10 @@ export class Haptics {
       }
     }
 
-    if (this._supported) {
+    const canVibrate =
+      this._supported &&
+      (typeof navigator.userActivation === 'undefined' || navigator.userActivation.hasBeenActive);
+    if (canVibrate) {
       try {
         navigator.vibrate([...pattern]);
         this._last = { kind, at: now, transport: 'vibration' };

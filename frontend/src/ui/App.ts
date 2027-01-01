@@ -238,7 +238,7 @@ export class App {
     const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl =
       (import.meta.env.VITE_AKCO_WS_URL as string | undefined) ||
-      `${wsProto}//${window.location.hostname || '127.0.0.1'}:8000/ws/agent`;
+      `${wsProto}//${window.location.host}/ws/agent`;
     this.wsClient = new AgentWsClient(wsUrl, this.onWsEvent, this.onWsStatus);
 
     root.querySelectorAll<HTMLButtonElement>('.rail-item').forEach((btn) => {
