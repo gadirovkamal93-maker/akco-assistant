@@ -2470,3 +2470,68 @@ select.field__control option {
     transform: scale(1.08);
   }
 }
+
+/* ── Density modes ───────────────────────────────────────────────────────── */
+
+.app[data-density='orb'] .topbar__actions {
+  gap: var(--density-gap);
+}
+.app[data-density='orb'] .glass-icon {
+  padding: 6px;
+}
+.app[data-density='orb'] .rail-item {
+  gap: 8px;
+  padding: 7px 10px;
+}
+.app[data-density='orb'] .rail-item__num {
+  font-size: 11px;
+}
+.app[data-density='orb'] .rail-item__label {
+  font-size: 12px;
+}
+
+.app[data-density='deck'] .topbar__actions {
+  gap: var(--density-gap);
+}
+.app[data-density='deck'] .reply {
+  padding: var(--density-card-pad);
+}
+.app[data-density='deck'] .perm-card {
+  padding: var(--density-card-pad);
+}
+
+.app[data-density='showcase'] .topbar__actions {
+  gap: var(--density-gap);
+}
+.app[data-density='showcase'] .glass-icon {
+  opacity: 0.85;
+}
+.app[data-density='showcase'] .conn-pill {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* Glass refinement: subtle edge highlight on panels. */
+.glass-panel,
+.settings,
+.trace {
+  position: relative;
+}
+.glass-panel::after,
+.settings::after,
+.trace::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 0.6px;
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.12) 0%,
+    rgba(255, 255, 255, 0.03) 50%,
+    rgba(255, 255, 255, 0.08) 100%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: destination-out;
+  mask-composite: exclude;
+  pointer-events: none;
+}

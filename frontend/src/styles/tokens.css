@@ -45,4 +45,9 @@
   /* Layout */
   --edge: clamp(18px, 2.4vw, 40px);
   --topbar-h: 76px;
+
+  /* Density modes — Orb / Pill, Command Deck, Showcase */
+  --density-gap: 14px;
+  --density-card-pad: 16px;
+  --density-icon: 20px;
 }

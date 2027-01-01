@@ -9,6 +9,7 @@ import {
 } from '../core/states';
 import type { AgentStateMachine, StateChangeEvent, TransitionReason } from '../core/state-machine';
 import { STATE_HAPTICS, type Haptics } from '../core/haptics';
+import { Earcons } from '../core/sound';
 import type { AkcoScene } from '../scene/AkcoScene';
 import type {
   AgentClient,
@@ -48,6 +49,8 @@ interface SavedUiSettings {
   personality?: string;
   voice?: string;
   speech?: boolean;
+  soundMuted?: boolean;
+  density?: 'orb' | 'deck' | 'showcase';
 }
 
 const SETTINGS_STORAGE_KEY = 'akco.ui-settings.v1';
@@ -412,6 +415,22 @@ const TEMPLATE = `
           <span class="switch__text">Озвучивать ответы<small data-speech-hint></small></span>
         </label>
       </fieldset>
+      <fieldset class="settings__group">
+        <legend>Восприятие</legend>
+        <label class="switch">
+          <input type="checkbox" data-set-sound />
+          <span class="switch__track" aria-hidden="true"><i></i></span>
+          <span class="switch__text">Звук включён<small data-sound-hint>Микрозвуки на действия и решения</small></span>
+        </label>
+        <label class="field">
+          <span class="field__label">Плотность интерфейса</span>
+          <select class="field__control" data-set-density>
+            <option value="orb">Orb / Pill — компактный оверлей</option>
+            <option value="deck">Command Deck — треды, диффы, логи</option>
+            <option value="showcase">Showcase — демо без доступа к ОС</option>
+          </select>
+        </label>
+      </fieldset>
       <p class="settings__status" data-settings-status role="status" aria-live="polite"></p>
     </div>
     <footer class="settings__foot">
@@ -552,6 +571,11 @@ export class App {
   private wsTurnActive = false;
   private permission: PermissionRequestView | null = null;
   private speechEnabled = false;
+  private soundMuted = false;
+  private density: 'orb' | 'deck' | 'showcase' = 'orb';
+  private readonly sound: Earcons;
+  private setSoundEl!: HTMLInputElement;
+  private setDensityEl!: HTMLSelectElement;
   private settingsOpen = false;
   private settingsDirty = false;
   private settingsReturnFocus: HTMLElement | null = null;
@@ -576,14 +600,19 @@ export class App {
     this.haptics = deps.haptics;
     this.client = deps.client;
     this.speaker = deps.speaker;
+    this.sound = new Earcons();
 
     this.saved = loadSavedSettings();
     this.speechEnabled = this.saved.speech === true;
+    this.soundMuted = this.saved.soundMuted === true;
+    this.sound.muted = this.soundMuted;
+    this.density = this.saved.density ?? 'orb';
     this.speaker.setEnabled(this.speechEnabled);
 
     root.innerHTML = TEMPLATE;
 
     this.appEl = q<HTMLElement>(root, '[data-app]');
+    this.appEl.dataset.density = this.density;
     this.railEl = q<HTMLElement>(root, '[data-rail]');
     this.lensEl = q<HTMLElement>(root, '[data-lens]');
     this.eyebrowEl = q<HTMLElement>(root, '[data-eyebrow]');
@@ -637,6 +666,8 @@ export class App {
     this.setPersonalityEl = q<HTMLSelectElement>(root, '[data-set-personality]');
     this.setVoiceEl = q<HTMLSelectElement>(root, '[data-set-voice]');
     this.setSpeechEl = q<HTMLInputElement>(root, '[data-set-speech]');
+    this.setSoundEl = q<HTMLInputElement>(root, '[data-set-sound]');
+    this.setDensityEl = q<HTMLSelectElement>(root, '[data-set-density]');
     this.keyHintEl = q<HTMLElement>(root, '[data-key-hint]');
     this.speechHintEl = q<HTMLElement>(root, '[data-speech-hint]');
 
@@ -683,6 +714,16 @@ export class App {
     this.setPersonalityEl.addEventListener('change', this.onSettingsFieldChange);
     this.setVoiceEl.addEventListener('change', this.onSettingsFieldChange);
     this.setSpeechEl.addEventListener('change', this.onSettingsFieldChange);
+    this.setSoundEl.addEventListener('change', () => {
+      this.soundMuted = this.setSoundEl.checked;
+      this.sound.muted = this.soundMuted;
+      this.onSettingsFieldChange();
+    });
+    this.setDensityEl.addEventListener('change', (e) => {
+      const target = e.target as HTMLSelectElement;
+      const mode = (target.value as 'orb' | 'deck' | 'showcase') ?? 'orb';
+      this.setDensity(mode);
+    });
     this.permAllowEl.addEventListener('click', () => this.respondPermission(true));
     this.permDenyEl.addEventListener('click', () => this.respondPermission(false));
 
@@ -1065,6 +1106,7 @@ export class App {
     this.updateDockState(this.fsm.current);
     this.updateSendState();
     this.haptics.fire('select');
+    this.sound.play('permission');
   }
 
   private hidePermission(): void {
@@ -1086,6 +1128,7 @@ export class App {
     if (approved) this.go('working', 'agent');
     this.updateSendState();
     this.haptics.fire(approved ? 'select' : 'tap');
+    this.sound.play(approved ? 'approve' : 'deny');
   }
 
   private handleResponse(message: string): void {
@@ -1095,6 +1138,7 @@ export class App {
     const text = message || 'Модель вернула пустой ответ.';
     this.showReplyAnswer(text, 'Ответ AKCO');
     this.speaker.speak(message);
+    this.sound.play('success');
     const closed = this.traces.completeActive(text);
     if (closed) this.selectedTraceId = closed.id;
     this.pendingPrompt = '';
@@ -1115,6 +1159,7 @@ export class App {
     this.speaker.stop();
     this.go('error', 'agent');
     this.showReplyAnswer(text, 'Ошибка ядра');
+    this.sound.play('error');
     // A trace:error event already closed the turn; otherwise (e.g. missing API key)
     // record a local error turn so the journal still shows what happened.
     const turn = this.traces.failOrRecord(this.pendingPrompt, text, {
@@ -1342,6 +1387,8 @@ export class App {
       ...(personality ? { personality } : {}),
       ...(voice ? { voice } : {}),
       speech,
+      soundMuted: this.soundMuted,
+      density: this.density,
     };
     try {
       window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(this.saved));
@@ -1379,6 +1426,7 @@ export class App {
     }
     this.setKeyEl.value = '';
     this.settingsDirty = false;
+    this.sound.play('select');
     this.setSettingsStatus('Применяем…', 'muted');
   };
 
@@ -1435,6 +1483,8 @@ export class App {
     this.fillSelect(this.setPersonalityEl, personalities, personality || undefined, '—');
     this.fillSelect(this.setVoiceEl, voices, voice || undefined, '—');
     this.setSpeechEl.checked = this.speechEnabled;
+    this.setSoundEl.checked = this.soundMuted;
+    this.setDensityEl.value = this.density;
     this.settingsDirty = false;
     this.updateKeyFieldState();
     this.updateSpeechHint();
@@ -1835,6 +1885,16 @@ export class App {
 
   // ── Dock / reply ──────────────────────────────────────────────────────────
 
+  private setDensity(mode: 'orb' | 'deck' | 'showcase'): void {
+    this.density = mode;
+    this.appEl.dataset.density = mode;
+    try {
+      window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ ...this.saved, density: mode }));
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+
   private updateDockState(state: AgentState): void {
     const connected = this.client.isConnected;
     const listening = state === 'listening' && !connected && !this.replayActive;
@@ -2026,11 +2086,13 @@ export class App {
     if (this.client.isConnected || this.wsTurnActive || this.replayActive) return;
     if (this.fsm.current === 'listening') {
       this.haptics.fire('tap');
+      this.sound.play('ptt-stop');
       this.runPipeline({});
       return;
     }
     this.cancelDemo(true);
     this.go('listening', 'demo');
+    this.sound.play('ptt-start');
   };
 
   // ── State selection / rail ────────────────────────────────────────────────
