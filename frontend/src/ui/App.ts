@@ -9,6 +9,8 @@ import {
 } from '../core/states';
 import type { AgentStateMachine, StateChangeEvent, TransitionReason } from '../core/state-machine';
 import { STATE_HAPTICS, type Haptics } from '../core/haptics';
+import { AgentWsClient, type AgentServerEvent, type PermissionRequestPayload, type WsStatus } from '../core/ws-client';
+import { ActionTraceStore, DEMO_REPLAY_EVENTS } from '../core/trace';
 import type { AkcoScene } from '../scene/AkcoScene';
 import { ICONS, LOGO_MARK } from './icons';
 
@@ -62,9 +64,9 @@ const TEMPLATE = `
       <span class="brand__sub">Personal Intelligence System</span>
     </div>
     <div class="topbar__actions">
-      <span class="demo-pill" title="Это визуальный прототип. Голос, модель и инструменты не подключены.">
+      <span class="demo-pill" data-conn-pill title="Статус подключения к backend /ws/agent">
         <i class="demo-pill__dot" aria-hidden="true"></i>
-        Демо-прототип
+        <span data-conn-text>Демо-прототип</span>
       </span>
       <button class="glass-icon" type="button" data-rail-toggle aria-label="Показать состояния" aria-expanded="true" title="Состояния">
         ${ICONS.panel}
@@ -112,13 +114,23 @@ const TEMPLATE = `
   <section class="composer" aria-label="Запрос к Аксо">
     <div class="reply" data-reply aria-live="polite">
       <div class="reply__top">
-        <span class="reply__label">Демо-ответ</span>
-        <button class="reply__close" type="button" data-reply-close aria-label="Закрыть ответ">
-          ${ICONS.close}
-        </button>
+        <span class="reply__label" data-reply-label>Ответ Аксо</span>
+        <div class="reply__actions">
+          <button class="reply__export" type="button" data-export-trace title="Экспортировать трассировку akco.replay.v1">JSON</button>
+          <button class="reply__close" type="button" data-reply-close aria-label="Закрыть ответ">
+            ${ICONS.close}
+          </button>
+        </div>
       </div>
       <p class="reply__user" data-reply-user hidden></p>
       <p class="reply__text" data-reply-text></p>
+      <div class="perm-card" data-perm-card hidden>
+        <p class="perm-card__desc" data-perm-desc></p>
+        <div class="perm-card__btns">
+          <button class="perm-card__btn perm-card__btn--allow" type="button" data-perm-allow>Разрешить</button>
+          <button class="perm-card__btn perm-card__btn--deny" type="button" data-perm-deny>Отклонить</button>
+        </div>
+      </div>
       <div class="reply__typing" data-typing aria-hidden="true">
         <span></span><span></span><span></span>
         <em>Аксо собирает ответ…</em>
@@ -155,10 +167,17 @@ export class App {
   private readonly descEl: HTMLElement;
   private readonly metaEl: HTMLElement;
   private readonly metaTextEl: HTMLElement;
+  private readonly connTextEl: HTMLElement;
+  private readonly replyLabelEl: HTMLElement;
   private readonly replyEl: HTMLElement;
   private readonly replyUserEl: HTMLElement;
   private readonly replyTextEl: HTMLElement;
   private readonly replyCloseEl: HTMLButtonElement;
+  private readonly exportTraceEl: HTMLButtonElement;
+  private readonly permCardEl: HTMLElement;
+  private readonly permDescEl: HTMLElement;
+  private readonly permAllowEl: HTMLButtonElement;
+  private readonly permDenyEl: HTMLButtonElement;
   private readonly dockEl: HTMLElement;
   private readonly formEl: HTMLFormElement;
   private readonly inputEl: HTMLInputElement;
@@ -169,6 +188,9 @@ export class App {
   private readonly sleepBtnEl: HTMLButtonElement;
   private readonly stateButtons = new Map<AgentState, HTMLButtonElement>();
 
+  private readonly wsClient: AgentWsClient;
+  private readonly traceStore = new ActionTraceStore();
+  private pendingPerm: PermissionRequestPayload | null = null;
   private railOpen = false;
   private prefersReducedMotion = false;
   private timers: number[] = [];
@@ -193,10 +215,17 @@ export class App {
     this.descEl = q<HTMLElement>(root, '[data-desc]');
     this.metaEl = q<HTMLElement>(root, '[data-meta]');
     this.metaTextEl = q<HTMLElement>(root, '[data-meta-text]');
+    this.connTextEl = q<HTMLElement>(root, '[data-conn-text]');
+    this.replyLabelEl = q<HTMLElement>(root, '[data-reply-label]');
     this.replyEl = q<HTMLElement>(root, '[data-reply]');
     this.replyUserEl = q<HTMLElement>(root, '[data-reply-user]');
     this.replyTextEl = q<HTMLElement>(root, '[data-reply-text]');
     this.replyCloseEl = q<HTMLButtonElement>(root, '[data-reply-close]');
+    this.exportTraceEl = q<HTMLButtonElement>(root, '[data-export-trace]');
+    this.permCardEl = q<HTMLElement>(root, '[data-perm-card]');
+    this.permDescEl = q<HTMLElement>(root, '[data-perm-desc]');
+    this.permAllowEl = q<HTMLButtonElement>(root, '[data-perm-allow]');
+    this.permDenyEl = q<HTMLButtonElement>(root, '[data-perm-deny]');
     this.dockEl = q<HTMLElement>(root, '[data-dock]');
     this.formEl = q<HTMLFormElement>(root, '[data-form]');
     this.inputEl = q<HTMLInputElement>(root, '[data-input]');
@@ -205,6 +234,12 @@ export class App {
     this.railToggleEl = q<HTMLButtonElement>(root, '[data-rail-toggle]');
     this.railBackdropEl = q<HTMLButtonElement>(root, '[data-rail-backdrop]');
     this.sleepBtnEl = q<HTMLButtonElement>(root, '[data-sleep-toggle]');
+
+    const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl =
+      (import.meta.env.VITE_AKCO_WS_URL as string | undefined) ||
+      `${wsProto}//${window.location.hostname || '127.0.0.1'}:8000/ws/agent`;
+    this.wsClient = new AgentWsClient(wsUrl, this.onWsEvent, this.onWsStatus);
 
     root.querySelectorAll<HTMLButtonElement>('.rail-item').forEach((btn) => {
       const id = btn.dataset.state;
@@ -217,6 +252,9 @@ export class App {
     this.inputEl.addEventListener('input', this.updateSendState);
     this.micEl.addEventListener('click', this.onMicClick);
     this.replyCloseEl.addEventListener('click', this.onReplyClose);
+    this.exportTraceEl.addEventListener('click', this.onExportTrace);
+    this.permAllowEl.addEventListener('click', () => this.resolvePermission(true));
+    this.permDenyEl.addEventListener('click', () => this.resolvePermission(false));
     this.railToggleEl.addEventListener('click', this.onRailToggle);
     this.sleepBtnEl.addEventListener('click', this.onSleepToggle);
     this.railBackdropEl.addEventListener('click', () => this.closeRail(true));
@@ -243,6 +281,13 @@ export class App {
     this.renderState(this.fsm.current, this.fsm.current, false);
     this.updateSendState();
     requestAnimationFrame(() => this.updateLens());
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('replay') === 'demo') {
+      this.runDemoReplay();
+    } else {
+      this.wsClient.connect();
+    }
   }
 
   // ── Public controls (used by the FSM and window.AKCO) ─────────────────────
@@ -477,6 +522,102 @@ export class App {
     }, thinkMs + workMs);
   }
 
+  private onWsStatus = (status: WsStatus): void => {
+    this.connTextEl.textContent =
+      status === 'connected' ? 'Онлайн · /ws/agent' : status === 'connecting' ? 'Подключение…' : 'Демо-прототип';
+  };
+
+  private onWsEvent = (ev: AgentServerEvent): void => {
+    if (ev.type === 'ready') {
+      this.traceStore.record('result', ev.message || 'Backend ready');
+      return;
+    }
+    if (ev.type === 'status') {
+      const next = ev.entity_state && isAgentState(ev.entity_state) ? ev.entity_state : 'thinking';
+      this.traceStore.record('model', `Состояние: ${next}`);
+      this.go(next, 'native');
+      return;
+    }
+    if (ev.type === 'permission_request' && ev.request) {
+      this.pendingPerm = ev.request;
+      this.permDescEl.textContent = ev.request.description;
+      this.permCardEl.hidden = false;
+      this.replyEl.classList.remove('is-pending');
+      this.replyEl.classList.add('is-visible');
+      this.traceStore.record('permission', `Запрос: ${ev.request.action_name}`);
+      this.go('working', 'native');
+      return;
+    }
+    if (ev.type === 'response') {
+      this.pendingPerm = null;
+      this.permCardEl.hidden = true;
+      this.pipelineActive = false;
+      const msg = ev.message || 'Готово.';
+      this.traceStore.record('reply', msg);
+      this.replyLabelEl.textContent = 'Ответ Аксо';
+      this.replyEl.classList.remove('is-pending');
+      this.replyEl.classList.add('is-visible');
+      this.replyTextEl.textContent = msg;
+      this.go('response', 'native');
+      return;
+    }
+    if (ev.type === 'error') {
+      this.pendingPerm = null;
+      this.permCardEl.hidden = true;
+      this.pipelineActive = false;
+      const msg = ev.message || 'Ошибка выполнения.';
+      this.traceStore.record('result', `Ошибка: ${msg}`);
+      this.replyEl.classList.remove('is-pending');
+      this.replyEl.classList.add('is-visible');
+      this.replyTextEl.textContent = msg;
+      this.go('error', 'native');
+    }
+  };
+
+  private resolvePermission(approved: boolean): void {
+    this.haptics.fire('tap');
+    const req = this.pendingPerm;
+    this.pendingPerm = null;
+    this.permCardEl.hidden = true;
+    this.traceStore.record('permission', approved ? 'Разрешено владельцем' : 'Отклонено владельцем');
+    if (req) {
+      this.wsClient.sendPermissionResponse(req.request_id, approved);
+    }
+  }
+
+  private onExportTrace = (): void => {
+    this.haptics.fire('tap');
+    const bundle = this.traceStore.exportBundle();
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `akco-trace-${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  private runDemoReplay(): void {
+    this.connTextEl.textContent = 'Реплей · ?replay=demo';
+    this.replyLabelEl.textContent = 'Реплей (akco.replay.v1)';
+    this.showReplyPending('Сохрани заметку о созвоне на 17:00');
+    this.go('thinking', 'demo');
+
+    DEMO_REPLAY_EVENTS.forEach((ev, idx) => {
+      this.addTimer(() => {
+        this.traceStore.record(ev.stage, ev.detail);
+        if (ev.stage === 'permission') {
+          this.go('working', 'demo');
+        } else if (ev.stage === 'reply') {
+          this.replyEl.classList.remove('is-pending');
+          this.replyEl.classList.add('is-visible');
+          this.replyTextEl.textContent = ev.detail;
+          this.go('response', 'demo');
+        }
+      }, idx * 450);
+    });
+  }
+
   private onSubmit = (e: SubmitEvent): void => {
     e.preventDefault();
     const text = this.inputEl.value.trim();
@@ -491,7 +632,14 @@ export class App {
     this.inputEl.value = '';
     this.updateSendState();
     this.inputEl.blur();
-    this.runPipeline({ userText: text });
+
+    this.traceStore.record('request', text);
+    if (this.wsClient.currentStatus === 'connected' && this.wsClient.sendChat(text)) {
+      this.showReplyPending(text);
+      this.go('thinking', 'native');
+    } else {
+      this.runPipeline({ userText: text });
+    }
   };
 
   private onMicClick = (): void => {

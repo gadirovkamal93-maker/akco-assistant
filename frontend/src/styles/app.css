@@ -1367,3 +1367,66 @@ button:focus-visible {
     animation: none;
   }
 }
+
+/* ── Confirm Gate & Trace Export ────────────────────────────────────────── */
+.reply__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.reply__export {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  font-size: 11px;
+  font-family: inherit;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  opacity: 0.78;
+}
+
+.reply__export:hover {
+  opacity: 1;
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.perm-card {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(234, 230, 223, 0.24);
+}
+
+.perm-card__desc {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.perm-card__btns {
+  display: flex;
+  gap: 8px;
+}
+
+.perm-card__btn {
+  border-radius: 8px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #f4f2ee;
+}
+
+.perm-card__btn--allow {
+  background: rgba(40, 200, 64, 0.22);
+  border-color: rgba(40, 200, 64, 0.45);
+}
+
+.perm-card__btn--deny {
+  background: rgba(255, 95, 87, 0.18);
+  border-color: rgba(255, 95, 87, 0.45);
+}
