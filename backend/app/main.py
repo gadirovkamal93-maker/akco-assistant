@@ -191,6 +191,7 @@ async def agent_socket(websocket: WebSocket) -> None:
 
     pending_permissions: dict[str, asyncio.Future[bool]] = {}
     tasks: set[asyncio.Task] = set()
+    active_task: asyncio.Task | None = None
 
     async def ask_permission(req: PermissionRequest) -> bool:
         fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
@@ -264,15 +265,19 @@ async def agent_socket(websocket: WebSocket) -> None:
 
             if msg_type == "update_profile":
                 try:
+                    updates: dict = {}
                     if "personality" in data:
-                        profile.personality = PersonalityId(data["personality"])
+                        updates["personality"] = PersonalityId(data["personality"])
                     if "voice" in data:
-                        profile.voice = VoiceArchetypeId(data["voice"])
+                        updates["voice"] = VoiceArchetypeId(data["voice"])
                     if "honorific" in data:
-                        profile.honorific = Honorific(data["honorific"])
+                        updates["honorific"] = Honorific(data["honorific"])
                     if "name" in data and str(data["name"]).strip():
-                        profile.name = str(data["name"]).strip()[:60]
-                except ValueError:
+                        updates["name"] = str(data["name"]).strip()[:60]
+                    # Validate on a copy first so an invalid field never leaves
+                    # the profile half-updated.
+                    profile = profile.model_copy(update=updates)
+                except (ValueError, TypeError):
                     await websocket.send_json({
                         "type": "error",
                         "entity_state": "error",
@@ -280,6 +285,7 @@ async def agent_socket(websocket: WebSocket) -> None:
                     })
                     continue
                 if session is not None:
+                    # Rebuilds history[0] (the system prompt) from the new profile.
                     session.update_profile(profile)
                 await websocket.send_json({
                     "type": "profile_updated",
@@ -325,15 +331,38 @@ async def agent_socket(websocket: WebSocket) -> None:
                     # Persistence is best-effort; the conversation already succeeded.
                     pass
 
+            if active_task is not None and not active_task.done():
+                await websocket.send_json({
+                    "type": "error",
+                    "entity_state": "error",
+                    "message": "Дождитесь завершения текущего запроса.",
+                })
+                continue
             task = asyncio.create_task(run_and_persist())
+            active_task = task
             tasks.add(task)
-            task.add_done_callback(tasks.discard)
+
+            def _clear_task(done_task: asyncio.Task) -> None:
+                nonlocal active_task
+                tasks.discard(done_task)
+                if active_task is done_task:
+                    active_task = None
+
+            task.add_done_callback(_clear_task)
 
     except WebSocketDisconnect:
-        pass
+        for fut in pending_permissions.values():
+            if not fut.done():
+                fut.set_result(False)
+        if active_task is not None and not active_task.done():
+            active_task.cancel()
+            try:
+                await active_task
+            except (asyncio.CancelledError, Exception):
+                pass
     finally:
         for fut in pending_permissions.values():
             if not fut.done():
                 fut.set_result(False)
-        for task in tasks:
+        for task in list(tasks):
             task.cancel()

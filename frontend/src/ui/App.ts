@@ -19,6 +19,18 @@ import type {
   Presets,
 } from '../core/agent-client';
 import type { SpeechSpeaker } from '../core/speech';
+import {
+  DEMO_REPLAY_URL,
+  TraceStore,
+  parseReplay,
+  replayStateForStep,
+  turnToReplay,
+  type ReplayFile,
+  type ReplayStep,
+  type TraceEvent,
+  type TraceStep,
+  type TurnTrace,
+} from '../core/trace';
 import { ICONS, LOGO_MARK } from './icons';
 
 interface AppDeps {
@@ -56,6 +68,7 @@ const ACTION_LABELS: Record<string, string> = {
   analyze_storage: 'Проверка диска',
   save_voice_note: 'Сохранить заметку',
   move_to_trash: 'Переместить в Корзину',
+  edit_text_file: 'Изменить файл',
 };
 
 function q<T extends Element>(root: ParentNode, selector: string): T {
@@ -82,7 +95,35 @@ function permissionDescription(req: PermissionRequestView): string {
   if (req.action_name === 'move_to_trash') {
     return `Переместить в Корзину: ${truncate(str(p.target), 200)}. Файл можно будет восстановить из Корзины.`;
   }
+  if (req.action_name === 'edit_text_file') {
+    return `Внести правку в файл: ${truncate(str(p.file_path), 200)}.`;
+  }
   return req.description || 'Аксо просит разрешение на выполнение действия.';
+}
+
+const RISK_LABELS: Record<string, string> = {
+  confirm: 'Требует подтверждения',
+  safe: 'Безопасное действие',
+  low: 'Низкий риск',
+  moderate: 'Умеренный риск',
+  high: 'Высокий риск',
+};
+
+/** Render a unified diff as safe DOM lines (never via innerHTML). */
+function renderDiffLines(container: HTMLElement, diff: string): void {
+  container.replaceChildren();
+  const lines = diff.replace(/\r\n/g, '\n').split('\n');
+  for (const raw of lines) {
+    const line = el('span', 'diff-line');
+    let kind = 'ctx';
+    if (raw.startsWith('+++') || raw.startsWith('---')) kind = 'head';
+    else if (raw.startsWith('@@')) kind = 'hunk';
+    else if (raw.startsWith('+')) kind = 'add';
+    else if (raw.startsWith('-')) kind = 'del';
+    line.classList.add(`diff-line--${kind}`);
+    line.textContent = raw.length > 240 ? `${raw.slice(0, 239)}…` : raw || ' ';
+    container.append(line);
+  }
 }
 
 function formatParams(params: Record<string, unknown>): string {
@@ -94,6 +135,79 @@ function formatParams(params: Record<string, unknown>): string {
   }
   if (!text || text === '{}') return 'Без параметров';
   return text.length > 700 ? `${text.slice(0, 700)}\n…` : text;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+interface TraceStepView {
+  label: string;
+  detail?: string;
+}
+
+/** Human-readable label for one trace/replay step. Text is always rendered via textContent. */
+function describeTraceStep(step: TraceStep | ReplayStep): TraceStepView {
+  switch (step.kind) {
+    case 'turn_started':
+      return { label: 'Запрос пользователя', detail: step.text ?? '' };
+    case 'model_call':
+      return {
+        label: step.step && step.step > 0 ? `Обращение к модели · шаг ${step.step + 1}` : 'Обращение к модели',
+        ...(step.step && step.step > 0 ? { detail: 'Проверяем результат инструмента и планируем следующий шаг.' } : {}),
+      };
+    case 'tool_call':
+      return { label: `Вызов инструмента · ${actionLabel(step.tool ?? 'инструмент')}`, detail: formatParams(step.arguments ?? {}) };
+    case 'permission_request':
+      return {
+        label: `Запрошено разрешение · ${actionLabel(step.action_name ?? 'действие')}`,
+        detail: step.diff ? truncate(step.diff, 700) : formatParams(step.parameters ?? {}),
+      };
+    case 'permission_decision':
+      return {
+        label: step.approved ? 'Пользователь разрешил' : 'Пользователь отклонил',
+        detail: actionLabel(step.action_name ?? 'действие'),
+      };
+    case 'tool_result':
+      return {
+        label: step.ok
+          ? `Результат · ${actionLabel(step.tool ?? 'инструмент')}`
+          : `Инструмент сообщил об ошибке · ${actionLabel(step.tool ?? 'инструмент')}`,
+        detail: truncate(step.summary ?? '', 320),
+      };
+    case 'assistant_reply':
+      return {
+        label:
+          typeof step.tokens_used === 'number'
+            ? `Ответ сформирован · токенов: ${step.tokens_used}`
+            : 'Ответ сформирован',
+        detail: truncate(step.text ?? '', 420),
+      };
+    case 'error':
+      return { label: 'Ошибка', detail: step.message ?? '' };
+    default:
+      return { label: String(step.kind) };
+  }
+}
+
+function replayUrlFor(param: string): string | null {
+  if (param === 'demo' || param === 'note') return DEMO_REPLAY_URL;
+  // Only same-origin relative paths are accepted from the URL.
+  if (/^\.{0,2}\//.test(param) && !param.includes('://') && !param.includes('..')) return param;
+  return null;
+}
+
+function outcomeLabel(outcome: TurnTrace['outcome']): string {
+  if (outcome === 'response') return 'ответ';
+  if (outcome === 'error') return 'ошибка';
+  return 'выполняется';
 }
 
 function loadSavedSettings(): SavedUiSettings {
@@ -140,6 +254,10 @@ const TEMPLATE = `
       <button class="conn-pill" type="button" data-conn-pill data-status="demo">
         <i class="conn-pill__dot" aria-hidden="true"></i>
         <span data-conn-label>Демо-режим</span>
+      </button>
+      <button class="glass-icon glass-icon--trace" type="button" data-trace-toggle aria-label="Трасса действий и реплей" aria-expanded="false" title="Трасса действий">
+        ${ICONS.trace}
+        <span class="trace-dot" data-trace-dot hidden aria-hidden="true"></span>
       </button>
       <button class="glass-icon" type="button" data-settings-toggle aria-label="Настройки AKCO" aria-expanded="false" title="Настройки">
         ${ICONS.gear}
@@ -222,11 +340,22 @@ const TEMPLATE = `
   <section class="permission" data-permission hidden role="alertdialog" aria-modal="true" aria-labelledby="perm-title" aria-describedby="perm-desc">
     <div class="permission__head">
       <span class="permission__eyebrow">Требуется подтверждение</span>
-      <span class="permission__risk">Опасное действие</span>
+      <span class="permission__risk" data-perm-risk>Опасное действие</span>
     </div>
     <h2 class="permission__title" id="perm-title" data-perm-title>Действие</h2>
     <p class="permission__desc" id="perm-desc" data-perm-desc></p>
-    <pre class="permission__params" data-perm-params></pre>
+    <p class="permission__reason" data-perm-reason hidden></p>
+    <div class="permission__diff" data-perm-diff-wrap hidden>
+      <div class="permission__diff-head">
+        <span>Предпросмотр изменений</span>
+        <span class="permission__diff-tag">diff</span>
+      </div>
+      <pre class="permission__diff-body" data-perm-diff></pre>
+    </div>
+    <details class="permission__params-wrap" data-perm-params-wrap>
+      <summary>Параметры вызова</summary>
+      <pre class="permission__params" data-perm-params></pre>
+    </details>
     <div class="permission__actions">
       <button class="btn" type="button" data-perm-deny>Отклонить</button>
       <button class="btn btn--primary" type="button" data-perm-allow>Разрешить</button>
@@ -290,6 +419,39 @@ const TEMPLATE = `
       <button class="btn btn--primary" type="button" data-settings-save>Применить</button>
     </footer>
   </aside>
+
+  <div class="sheet-backdrop" data-trace-backdrop hidden></div>
+  <aside class="trace" data-trace hidden role="dialog" aria-modal="true" aria-labelledby="trace-title">
+    <header class="trace__head">
+      <div>
+        <span class="trace__eyebrow">AKCO · журнал действий</span>
+        <h2 class="trace__title" id="trace-title">Трасса действий</h2>
+      </div>
+      <button class="glass-icon glass-icon--sm" type="button" data-trace-close aria-label="Закрыть трассу" title="Закрыть">
+        ${ICONS.close}
+      </button>
+    </header>
+    <p class="trace__status" data-trace-status role="status" aria-live="polite" data-tone="muted">Ожидание запроса…</p>
+    <div class="trace__body">
+      <div class="trace__empty" data-trace-empty>
+        <p class="trace__empty-title">Здесь появится каждый шаг Аксо</p>
+        <p class="trace__empty-text">Запрос → модель → инструмент → разрешение → результат → ответ. Живую трассу можно сохранить как реплей, а реплей — проиграть без ядра и без доступа к компьютеру.</p>
+      </div>
+      <ol class="trace__turns" data-trace-turns aria-label="Ходы агента"></ol>
+      <section class="trace__detail" data-trace-detail hidden>
+        <div class="trace__detail-head">
+          <span class="trace__detail-title" data-trace-detail-title></span>
+          <span class="trace__detail-meta" data-trace-detail-meta></span>
+        </div>
+        <ol class="trace__steps" data-trace-steps></ol>
+      </section>
+    </div>
+    <footer class="trace__foot">
+      <button class="btn" type="button" data-trace-replay>Смотреть реплей</button>
+      <button class="btn" type="button" data-trace-stop hidden>Остановить</button>
+      <button class="btn btn--primary" type="button" data-trace-save disabled>Сохранить JSON</button>
+    </footer>
+  </aside>
 </div>`;
 
 export class App {
@@ -332,6 +494,11 @@ export class App {
   private readonly permTitleEl: HTMLElement;
   private readonly permDescEl: HTMLElement;
   private readonly permParamsEl: HTMLElement;
+  private readonly permReasonEl: HTMLElement;
+  private readonly permRiskEl: HTMLElement;
+  private readonly permDiffWrapEl: HTMLElement;
+  private readonly permDiffEl: HTMLElement;
+  private readonly permParamsWrapEl: HTMLDetailsElement;
   private readonly permAllowEl: HTMLButtonElement;
   private readonly permDenyEl: HTMLButtonElement;
 
@@ -352,6 +519,22 @@ export class App {
   private readonly keyHintEl: HTMLElement;
   private readonly speechHintEl: HTMLElement;
 
+  private readonly traceToggleEl: HTMLButtonElement;
+  private readonly traceDotEl: HTMLElement;
+  private readonly traceEl: HTMLElement;
+  private readonly traceBackdropEl: HTMLElement;
+  private readonly traceCloseEl: HTMLButtonElement;
+  private readonly traceStatusEl: HTMLElement;
+  private readonly traceEmptyEl: HTMLElement;
+  private readonly traceTurnsEl: HTMLOListElement;
+  private readonly traceDetailEl: HTMLElement;
+  private readonly traceDetailTitleEl: HTMLElement;
+  private readonly traceDetailMetaEl: HTMLElement;
+  private readonly traceStepsEl: HTMLOListElement;
+  private readonly traceReplayEl: HTMLButtonElement;
+  private readonly traceStopEl: HTMLButtonElement;
+  private readonly traceSaveEl: HTMLButtonElement;
+
   private readonly stateButtons = new Map<AgentState, HTMLButtonElement>();
 
   private railOpen = false;
@@ -366,12 +549,25 @@ export class App {
   private saved: SavedUiSettings;
   private connectedInfo: InfoEvent | null = null;
   private presets: Presets | null = null;
-  private agentTurn = false;
+  private wsTurnActive = false;
   private permission: PermissionRequestView | null = null;
   private speechEnabled = false;
   private settingsOpen = false;
   private settingsDirty = false;
   private settingsReturnFocus: HTMLElement | null = null;
+
+  // Action trace + replay
+  private readonly traces = new TraceStore();
+  private traceOpen = false;
+  private traceReturnFocus: HTMLElement | null = null;
+  private traceNotice: { text: string; tone: 'muted' | 'ok' | 'warn' | 'error' } | null = null;
+  private selectedTraceId: string | null = null;
+  private replay: ReplayFile | null = null;
+  private replayLabel = '';
+  private replayIndex = -1;
+  private replayActive = false;
+  private replayTimers: number[] = [];
+  private pendingPrompt = '';
 
   constructor(root: HTMLElement, deps: AppDeps) {
     this.root = root;
@@ -419,6 +615,11 @@ export class App {
     this.permTitleEl = q<HTMLElement>(root, '[data-perm-title]');
     this.permDescEl = q<HTMLElement>(root, '[data-perm-desc]');
     this.permParamsEl = q<HTMLElement>(root, '[data-perm-params]');
+    this.permReasonEl = q<HTMLElement>(root, '[data-perm-reason]');
+    this.permRiskEl = q<HTMLElement>(root, '[data-perm-risk]');
+    this.permDiffWrapEl = q<HTMLElement>(root, '[data-perm-diff-wrap]');
+    this.permDiffEl = q<HTMLElement>(root, '[data-perm-diff]');
+    this.permParamsWrapEl = q<HTMLDetailsElement>(root, '[data-perm-params-wrap]');
     this.permAllowEl = q<HTMLButtonElement>(root, '[data-perm-allow]');
     this.permDenyEl = q<HTMLButtonElement>(root, '[data-perm-deny]');
 
@@ -438,6 +639,22 @@ export class App {
     this.setSpeechEl = q<HTMLInputElement>(root, '[data-set-speech]');
     this.keyHintEl = q<HTMLElement>(root, '[data-key-hint]');
     this.speechHintEl = q<HTMLElement>(root, '[data-speech-hint]');
+
+    this.traceToggleEl = q<HTMLButtonElement>(root, '[data-trace-toggle]');
+    this.traceDotEl = q<HTMLElement>(root, '[data-trace-dot]');
+    this.traceEl = q<HTMLElement>(root, '[data-trace]');
+    this.traceBackdropEl = q<HTMLElement>(root, '[data-trace-backdrop]');
+    this.traceCloseEl = q<HTMLButtonElement>(root, '[data-trace-close]');
+    this.traceStatusEl = q<HTMLElement>(root, '[data-trace-status]');
+    this.traceEmptyEl = q<HTMLElement>(root, '[data-trace-empty]');
+    this.traceTurnsEl = q<HTMLOListElement>(root, '[data-trace-turns]');
+    this.traceDetailEl = q<HTMLElement>(root, '[data-trace-detail]');
+    this.traceDetailTitleEl = q<HTMLElement>(root, '[data-trace-detail-title]');
+    this.traceDetailMetaEl = q<HTMLElement>(root, '[data-trace-detail-meta]');
+    this.traceStepsEl = q<HTMLOListElement>(root, '[data-trace-steps]');
+    this.traceReplayEl = q<HTMLButtonElement>(root, '[data-trace-replay]');
+    this.traceStopEl = q<HTMLButtonElement>(root, '[data-trace-stop]');
+    this.traceSaveEl = q<HTMLButtonElement>(root, '[data-trace-save]');
 
     root.querySelectorAll<HTMLButtonElement>('.rail-item').forEach((btn) => {
       const id = btn.dataset.state;
@@ -468,6 +685,13 @@ export class App {
     this.setSpeechEl.addEventListener('change', this.onSettingsFieldChange);
     this.permAllowEl.addEventListener('click', () => this.respondPermission(true));
     this.permDenyEl.addEventListener('click', () => this.respondPermission(false));
+
+    this.traceToggleEl.addEventListener('click', this.onTraceToggle);
+    this.traceCloseEl.addEventListener('click', () => this.closeTrace(true));
+    this.traceBackdropEl.addEventListener('click', () => this.closeTrace(true));
+    this.traceReplayEl.addEventListener('click', this.onReplayDemo);
+    this.traceStopEl.addEventListener('click', () => this.stopReplay(true));
+    this.traceSaveEl.addEventListener('click', this.onTraceSave);
 
     window.addEventListener('keydown', this.onKeyDown);
     this.dockEl.addEventListener('pointermove', this.onDockPointerMove, { passive: true });
@@ -503,7 +727,20 @@ export class App {
     this.renderSettingsForm(true);
     this.updateDockState(this.fsm.current);
     this.updateSendState();
+    this.renderTrace();
     requestAnimationFrame(() => this.updateLens());
+
+    // `?replay=demo` (or a same-origin path) opens the trace panel and plays a recording
+    // without connecting to the Agent Core — this is what the landing page demonstrates.
+    const replayParam = new URLSearchParams(window.location.search).get('replay');
+    if (replayParam) {
+      const url = replayUrlFor(replayParam);
+      if (url) {
+        window.setTimeout(() => {
+          void this.startReplayFromUrl(url, replayParam === 'demo' || replayParam === 'note' ? 'data/demo' : replayParam);
+        }, 250);
+      }
+    }
   }
 
   // ── Public controls (used by the FSM and window.AKCO) ─────────────────────
@@ -514,6 +751,11 @@ export class App {
 
   cancelAllDemoWork(): void {
     this.cancelDemo(true);
+    this.stopReplay(false);
+    this.replay = null;
+    this.replayIndex = -1;
+    this.traceNotice = null;
+    this.renderTrace();
   }
 
   // ── FSM subscription ──────────────────────────────────────────────────────
@@ -571,8 +813,17 @@ export class App {
     this.updateLens();
 
     if (animate && !this.prefersReducedMotion) this.animateEditorial();
-    if (state !== 'response' && wasVisible && !this.pipelineActive && !this.agentTurn) {
+    if (
+      state !== 'response' &&
+      wasVisible &&
+      !this.pipelineActive &&
+      !this.wsTurnActive &&
+      this.permission === null &&
+      !this.replayActive
+    ) {
       // Leaving Response through the rail / keys / native bridge hides the current answer.
+      // Never hide the reply or the Confirm Gate while a live WebSocket turn or
+      // permission decision is still in flight.
       this.hideReply();
     }
   }
@@ -630,7 +881,7 @@ export class App {
 
   private onConnectionStatus = (status: ConnectionStatus): void => {
     if (status !== 'connected') {
-      const hadTurn = this.agentTurn;
+      const hadTurn = this.wsTurnActive;
       this.connectedInfo = null;
       if (hadTurn) {
         this.failPendingTurn('Соединение с ядром потеряно. Запрос не выполнен.');
@@ -670,10 +921,29 @@ export class App {
       case 'profile_updated':
         this.handleProfileUpdated(event);
         break;
+      case 'trace':
+        this.handleTraceEvent(event);
+        break;
       default:
         break;
     }
   };
+
+  private handleTraceEvent(event: TraceEvent): void {
+    if (this.replay !== null) this.stopReplay(true);
+    let turn: TurnTrace;
+    try {
+      turn = this.traces.ingest(event, {
+        provider: this.connectedInfo?.provider,
+        model: this.connectedInfo?.model,
+      });
+    } catch {
+      return;
+    }
+    this.selectedTraceId = turn.id;
+    this.traceNotice = null;
+    this.renderTrace();
+  }
 
   private persistServerSettings(info: InfoEvent): void {
     this.saved = {
@@ -745,7 +1015,7 @@ export class App {
   }
 
   private handleStatus(entityState: string, tool?: string): void {
-    if (!this.agentTurn) return;
+    if (!this.wsTurnActive) return;
     if (entityState !== 'thinking' && entityState !== 'working') return;
     this.go(entityState, 'agent');
     if (entityState === 'thinking') {
@@ -760,13 +1030,32 @@ export class App {
 
   private handlePermission(request: PermissionRequestView): void {
     if (!request || typeof request.request_id !== 'string') return;
-    this.agentTurn = true;
+    this.wsTurnActive = true;
     this.permission = request;
     if (this.settingsOpen) this.closeSettings(false);
 
     this.permTitleEl.textContent = actionLabel(request.action_name);
     this.permDescEl.textContent = permissionDescription(request);
     this.permParamsEl.textContent = formatParams(request.parameters ?? {});
+
+    const risk = request.risk_level || 'confirm';
+    this.permRiskEl.textContent = RISK_LABELS[risk] ?? risk;
+    this.permRiskEl.dataset.risk = risk;
+
+    const reason = (request.reason ?? '').trim();
+    this.permReasonEl.textContent = reason ? `Зачем: ${reason}` : '';
+    this.permReasonEl.hidden = !reason;
+
+    const diff = (request.diff ?? '').trim();
+    if (diff) {
+      renderDiffLines(this.permDiffEl, diff);
+      this.permDiffWrapEl.hidden = false;
+    } else {
+      this.permDiffEl.replaceChildren();
+      this.permDiffWrapEl.hidden = true;
+    }
+    this.permParamsWrapEl.open = false;
+
     this.permBackdropEl.hidden = false;
     this.permissionEl.hidden = false;
     this.permDenyEl.focus({ preventScroll: true });
@@ -800,26 +1089,42 @@ export class App {
   }
 
   private handleResponse(message: string): void {
-    this.agentTurn = false;
+    this.wsTurnActive = false;
     this.hidePermission();
     this.go('response', 'agent');
-    this.showReplyAnswer(message || 'Модель вернула пустой ответ.', 'Ответ AKCO');
+    const text = message || 'Модель вернула пустой ответ.';
+    this.showReplyAnswer(text, 'Ответ AKCO');
     this.speaker.speak(message);
+    const closed = this.traces.completeActive(text);
+    if (closed) this.selectedTraceId = closed.id;
+    this.pendingPrompt = '';
+    this.renderTrace();
     this.updateDockState(this.fsm.current);
     this.updateSendState();
   }
 
   private handleAgentError(message: string): void {
-    const wasTurn = this.agentTurn;
+    const wasTurn = this.wsTurnActive;
     if (!wasTurn && this.settingsOpen) {
       this.setSettingsStatus(message || 'Ядро вернуло ошибку.', 'error');
       return;
     }
-    this.agentTurn = false;
+    const text = message || 'Неизвестная ошибка ядра.';
+    this.wsTurnActive = false;
     this.hidePermission();
     this.speaker.stop();
     this.go('error', 'agent');
-    this.showReplyAnswer(message || 'Неизвестная ошибка ядра.', 'Ошибка ядра');
+    this.showReplyAnswer(text, 'Ошибка ядра');
+    // A trace:error event already closed the turn; otherwise (e.g. missing API key)
+    // record a local error turn so the journal still shows what happened.
+    const turn = this.traces.failOrRecord(this.pendingPrompt, text, {
+      provider: this.connectedInfo?.provider,
+      model: this.connectedInfo?.model,
+    });
+    this.selectedTraceId = turn.id;
+    this.pendingPrompt = '';
+    this.traceNotice = null;
+    this.renderTrace();
     this.updateDockState(this.fsm.current);
     this.updateSendState();
   }
@@ -850,8 +1155,16 @@ export class App {
   }
 
   private failPendingTurn(message: string): void {
-    this.agentTurn = false;
+    this.wsTurnActive = false;
     this.hidePermission();
+    const turn = this.traces.failOrRecord(this.pendingPrompt, message, {
+      provider: this.connectedInfo?.provider,
+      model: this.connectedInfo?.model,
+    });
+    this.selectedTraceId = turn.id;
+    this.pendingPrompt = '';
+    this.traceNotice = null;
+    this.renderTrace();
     this.pendingCleanupAfterTurn(message);
   }
 
@@ -949,6 +1262,7 @@ export class App {
 
   private openSettings(): void {
     if (this.settingsOpen) return;
+    if (this.traceOpen) this.closeTrace(false);
     this.settingsOpen = true;
     this.settingsReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     this.settingsDirty = false;
@@ -1161,13 +1475,371 @@ export class App {
     this.updateSpeechHint();
   };
 
+  // ── Action trace + replay ─────────────────────────────────────────────────
+
+  private onTraceToggle = (): void => {
+    if (this.traceOpen) this.closeTrace(true);
+    else this.openTrace(true);
+  };
+
+  private openTrace(focus: boolean): void {
+    if (this.traceOpen) return;
+    if (this.settingsOpen) this.closeSettings(false);
+    this.traceOpen = true;
+    this.traceReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    this.traceBackdropEl.hidden = false;
+    this.traceEl.hidden = false;
+    this.traceToggleEl.setAttribute('aria-expanded', 'true');
+    this.traceToggleEl.classList.add('is-active');
+    this.renderTrace();
+    if (focus) requestAnimationFrame(() => this.traceCloseEl.focus({ preventScroll: true }));
+    this.haptics.fire('tap');
+  }
+
+  private closeTrace(restoreFocus: boolean): void {
+    if (!this.traceOpen) return;
+    if (this.replayActive) this.stopReplay(true);
+    this.replay = null;
+    this.replayIndex = -1;
+    this.traceNotice = null;
+    this.traceOpen = false;
+    this.traceEl.hidden = true;
+    this.traceBackdropEl.hidden = true;
+    this.traceToggleEl.setAttribute('aria-expanded', 'false');
+    this.traceToggleEl.classList.remove('is-active');
+    if (restoreFocus) {
+      const target = this.traceReturnFocus;
+      if (target && target.isConnected) target.focus({ preventScroll: true });
+      else this.traceToggleEl.focus({ preventScroll: true });
+    }
+    this.traceReturnFocus = null;
+    this.updateTraceDot();
+    this.haptics.fire('tap');
+  }
+
+  private setTraceNotice(text: string, tone: 'muted' | 'ok' | 'warn' | 'error' = 'muted'): void {
+    this.traceNotice = text ? { text, tone } : null;
+    this.renderTrace();
+  }
+
+  private selectedTurn(): TurnTrace | null {
+    const list = this.traces.list();
+    if (this.selectedTraceId) {
+      const found = list.find((turn) => turn.id === this.selectedTraceId);
+      if (found) return found;
+    }
+    const active = this.traces.active;
+    if (active) return active;
+    return list.length > 0 ? list[list.length - 1] : null;
+  }
+
+  private updateTraceDot(): void {
+    this.traceDotEl.hidden = this.traceOpen || !(this.wsTurnActive || this.replayActive);
+  }
+
+  private buildTraceStep(step: TraceStep | ReplayStep, offsetText: string): HTMLLIElement {
+    const view = describeTraceStep(step);
+    const li = el('li', 'trace-step');
+    li.dataset.traceStep = '';
+    li.dataset.kind = step.kind;
+    li.dataset.seq = String(step.seq);
+    const dot = el('span', 'trace-step__dot');
+    dot.setAttribute('aria-hidden', 'true');
+    const main = el('div', 'trace-step__main');
+    const head = el('div', 'trace-step__head');
+    head.append(el('span', 'trace-step__label', view.label), el('time', 'trace-step__time', offsetText));
+    main.append(head);
+    if (view.detail) main.append(el('pre', 'trace-step__detail', view.detail));
+    li.append(dot, main);
+    return li;
+  }
+
+  private renderTrace(): void {
+    this.updateTraceDot();
+
+    let statusText: string;
+    let statusTone: string;
+    if (this.replay !== null) {
+      if (this.replayActive) {
+        statusText = `Реплей · ${this.replayLabel} · шаг ${Math.max(0, this.replayIndex + 1)} из ${this.replay.steps.length}`;
+        statusTone = 'live';
+      } else {
+        statusText = `Реплей завершён · ${this.replayLabel}`;
+        statusTone = 'ok';
+      }
+    } else if (this.traceNotice) {
+      statusText = this.traceNotice.text;
+      statusTone = this.traceNotice.tone;
+    } else {
+      const pending = this.traces.pending;
+      if (pending) {
+        statusText = `Идёт запрос · шагов: ${pending.steps.length}`;
+        statusTone = 'live';
+      } else if (this.traces.list().length > 0) {
+        statusText = `Ходов в журнале: ${this.traces.list().length} · выберите ход и сохраните реплей`;
+        statusTone = 'muted';
+      } else {
+        statusText = 'Ожидание запроса…';
+        statusTone = 'muted';
+      }
+    }
+    this.traceStatusEl.textContent = statusText;
+    this.traceStatusEl.dataset.tone = statusTone;
+
+    const showReplay = this.replay !== null;
+    const selected = showReplay ? null : this.selectedTurn();
+    this.traceStopEl.hidden = !this.replayActive;
+    this.traceReplayEl.disabled = this.replayActive || this.wsTurnActive || this.permission !== null;
+    this.traceSaveEl.hidden = showReplay;
+    this.traceSaveEl.disabled = !(selected && selected.outcome !== 'pending' && selected.steps.length > 0);
+
+    const turns = this.traces.list();
+    const showEmpty = !showReplay && turns.length === 0;
+    this.traceEmptyEl.hidden = !showEmpty;
+    this.traceTurnsEl.hidden = showReplay || turns.length === 0;
+    this.traceDetailEl.hidden = !(showReplay || selected !== null);
+
+    if (showReplay) {
+      this.renderReplay();
+      return;
+    }
+
+    this.traceTurnsEl.replaceChildren();
+    for (let i = turns.length - 1; i >= 0; i -= 1) {
+      const turn = turns[i];
+      const li = el('li', 'trace-turn');
+      const btn = el('button', 'trace-turn__btn');
+      btn.type = 'button';
+      btn.dataset.traceTurn = turn.id;
+      btn.dataset.outcome = turn.outcome;
+      const isSelected = selected?.id === turn.id;
+      btn.classList.toggle('is-selected', isSelected);
+      btn.setAttribute('aria-pressed', String(isSelected));
+      const head = el('span', 'trace-turn__head');
+      head.append(
+        el('span', 'trace-turn__index', `#${i + 1}`),
+        el('span', 'trace-turn__prompt', truncate(turn.prompt || 'Без текста запроса', 64)),
+      );
+      const duration = turn.finishedAt !== undefined ? ` · ${Math.max(0, turn.finishedAt - turn.startedAt)} мс` : '';
+      const meta = el('span', 'trace-turn__meta', `${outcomeLabel(turn.outcome)} · шагов: ${turn.steps.length}${duration}`);
+      btn.append(head, meta);
+      btn.addEventListener('click', () => {
+        this.selectedTraceId = turn.id;
+        this.traceNotice = null;
+        this.haptics.fire('tap');
+        this.renderTrace();
+      });
+      li.append(btn);
+      this.traceTurnsEl.append(li);
+    }
+
+    this.traceStepsEl.replaceChildren();
+    if (!selected) return;
+    const idx = turns.indexOf(selected);
+    this.traceDetailTitleEl.textContent = `Ход #${idx + 1} · ${truncate(selected.prompt || 'без текста', 42)}`;
+    const model = [selected.provider, selected.model].filter(Boolean).join(' / ');
+    this.traceDetailMetaEl.textContent = [model, `шагов: ${selected.steps.length}`, outcomeLabel(selected.outcome)]
+      .filter(Boolean)
+      .join(' · ');
+    selected.steps.forEach((step) => {
+      const offset = `+${(Math.max(0, step.at - selected.startedAt) / 1000).toFixed(2)} с`;
+      this.traceStepsEl.append(this.buildTraceStep(step, offset));
+    });
+  }
+
+  private renderReplay(): void {
+    const replay = this.replay;
+    if (!replay) return;
+    this.traceDetailTitleEl.textContent = `Реплей · ${truncate(replay.title, 48)}`;
+    const model = [replay.provider, replay.model].filter(Boolean).join(' / ');
+    const shown = this.replayIndex < 0 ? 0 : Math.min(this.replayIndex + 1, replay.steps.length);
+    this.traceDetailMetaEl.textContent = [`запись · ${this.replayLabel}`, model, `шаг ${shown} из ${replay.steps.length}`]
+      .filter(Boolean)
+      .join(' · ');
+    this.traceStepsEl.replaceChildren();
+    if (this.replayIndex < 0) return;
+    const upto = Math.min(this.replayIndex, replay.steps.length - 1);
+    let elapsed = 0;
+    for (let i = 0; i <= upto; i += 1) {
+      elapsed += replay.steps[i].after;
+      const li = this.buildTraceStep(replay.steps[i], `+${(elapsed / 1000).toFixed(2)} с`);
+      if (i === upto) li.classList.add('is-current');
+      this.traceStepsEl.append(li);
+    }
+  }
+
+  private clearReplayTimers(): void {
+    for (const id of this.replayTimers) window.clearTimeout(id);
+    this.replayTimers = [];
+  }
+
+  private onReplayDemo = (): void => {
+    this.haptics.fire('tap');
+    void this.startReplayFromUrl(DEMO_REPLAY_URL, 'data/demo');
+  };
+
+  private async startReplayFromUrl(url: string, label: string): Promise<void> {
+    if (this.wsTurnActive || this.permission) {
+      this.setTraceNotice('Дождитесь завершения текущего запроса — затем запустите реплей.', 'warn');
+      return;
+    }
+    if (this.replayActive) this.stopReplay(true);
+    if (!this.traceOpen) this.openTrace(false);
+    this.setTraceNotice('Загружаем реплей…', 'muted');
+    try {
+      const response = await fetch(url, { cache: 'no-store' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const replay = parseReplay(await response.json());
+      if (!replay) throw new Error('формат файла не распознан');
+      this.playReplay(replay, label);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.setTraceNotice(`Не удалось загрузить реплей: ${reason}`, 'error');
+    }
+  }
+
+  /** Purely browser-side playback: no socket, no backend, no access to the machine. */
+  private playReplay(replay: ReplayFile, label: string): void {
+    this.cancelDemo(true);
+    this.clearReplayTimers();
+    this.replayActive = false;
+    this.replay = replay;
+    this.replayLabel = label;
+    this.replayIndex = -1;
+    this.traceNotice = null;
+    if (this.permission) this.hidePermission();
+    if (!this.traceOpen) this.openTrace(false);
+    this.replayActive = true;
+    this.speaker.stop();
+    this.haptics.fire('select');
+    this.replyHasUserText = Boolean(replay.prompt);
+    this.showReplyPending(replay.prompt || undefined, 'Реплей · запись', 'Воспроизводим запись…');
+    this.updateDockState(this.fsm.current);
+    this.updateSendState();
+    this.renderTrace();
+
+    let elapsed = 0;
+    replay.steps.forEach((step, index) => {
+      if (index > 0) elapsed += step.after;
+      const id = window.setTimeout(() => this.applyReplayStep(index), elapsed);
+      this.replayTimers.push(id);
+    });
+    this.replayTimers.push(window.setTimeout(() => this.finishReplay(), elapsed + 700));
+  }
+
+  private applyReplayStep(index: number): void {
+    const replay = this.replay;
+    if (!replay || !this.replayActive) return;
+    const step = replay.steps[index];
+    if (!step) return;
+    this.replayIndex = index;
+
+    if (step.kind === 'assistant_reply') {
+      this.go('response', 'demo');
+      this.showReplyAnswer(replay.reply || step.text || '', 'Реплей · ответ');
+    } else if (step.kind === 'error') {
+      this.go('error', 'demo');
+      this.showReplyAnswer(step.message || replay.reply || 'Ошибка в записи.', 'Реплей · ошибка');
+    } else {
+      this.go(replayStateForStep(step.kind), 'demo');
+      switch (step.kind) {
+        case 'turn_started':
+          this.setTypingLabel('Запрос принят…');
+          break;
+        case 'model_call':
+          this.setTypingLabel(step.step && step.step > 0 ? 'Аксо сверяет результат…' : 'Аксо думает…');
+          break;
+        case 'tool_call':
+          this.setTypingLabel(`Аксо вызывает: ${actionLabel(step.tool ?? 'инструмент').toLowerCase()}…`);
+          break;
+        case 'permission_request':
+          this.setTypingLabel('Запрошено разрешение…');
+          break;
+        case 'permission_decision':
+          this.setTypingLabel(step.approved ? 'Разрешение получено (запись)' : 'Пользователь отклонил действие (запись)');
+          break;
+        case 'tool_result':
+          this.setTypingLabel(step.ok ? 'Инструмент вернул результат…' : 'Инструмент вернул ошибку…');
+          break;
+        default:
+          break;
+      }
+    }
+    this.renderTrace();
+    this.updateDockState(this.fsm.current);
+  }
+
+  private finishReplay(): void {
+    if (!this.replay || !this.replayActive) return;
+    const replay = this.replay;
+    this.replayActive = false;
+    this.clearReplayTimers();
+    if (this.fsm.current !== 'response' && this.fsm.current !== 'error') {
+      if (replay.finalState === 'error') {
+        this.go('error', 'demo');
+        this.showReplyAnswer(replay.reply || 'Ошибка в записи.', 'Реплей · ошибка');
+      } else {
+        this.go('response', 'demo');
+        this.showReplyAnswer(replay.reply || '', 'Реплей · ответ');
+      }
+    }
+    this.updateDockState(this.fsm.current);
+    this.updateSendState();
+    this.renderTrace();
+  }
+
+  private stopReplay(reset: boolean): void {
+    const wasActive = this.replayActive;
+    this.clearReplayTimers();
+    this.replayActive = false;
+    if (reset) {
+      this.replay = null;
+      this.replayIndex = -1;
+      this.traceNotice = null;
+      if (wasActive) {
+        this.hideReply();
+        if (this.fsm.current !== 'idle' && this.fsm.current !== 'sleep') this.go('idle', 'user');
+      }
+    }
+    this.updateDockState(this.fsm.current);
+    this.updateSendState();
+    this.renderTrace();
+  }
+
+  private onTraceSave = (): void => {
+    const turn = this.selectedTurn();
+    if (!turn) return;
+    const replay = turnToReplay(turn);
+    if (!replay) {
+      this.setTraceNotice('Ход ещё выполняется — реплей можно сохранить после ответа или ошибки.', 'warn');
+      return;
+    }
+    const filename = `akco-replay-${turn.id}.json`;
+    try {
+      const blob = new Blob([JSON.stringify(replay, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      link.rel = 'noopener';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      this.haptics.fire('success');
+      this.setTraceNotice(`Реплей сохранён: ${filename}`, 'ok');
+    } catch {
+      this.setTraceNotice('Браузер не позволил сохранить файл реплея.', 'error');
+    }
+  };
+
   // ── Dock / reply ──────────────────────────────────────────────────────────
 
   private updateDockState(state: AgentState): void {
     const connected = this.client.isConnected;
-    const listening = state === 'listening' && !connected;
+    const listening = state === 'listening' && !connected && !this.replayActive;
     this.dockEl.dataset.state = state;
-    this.micEl.disabled = connected;
+    this.micEl.disabled = connected || this.replayActive;
     this.micEl.classList.toggle('is-active', listening);
     this.micEl.setAttribute('aria-pressed', String(listening));
     if (connected) {
@@ -1177,10 +1849,12 @@ export class App {
       this.micEl.setAttribute('aria-label', listening ? 'Завершить прослушивание (демо)' : 'Начать слушать (демо)');
       this.micEl.title = listening ? 'Завершить и получить демо-ответ' : 'Слушать (демо)';
     }
-    if (connected) {
+    if (this.replayActive) {
+      this.inputEl.placeholder = 'Идёт реплей записи…';
+    } else if (connected) {
       this.inputEl.placeholder = this.permission
         ? 'Подтвердите действие выше…'
-        : this.agentTurn
+        : this.wsTurnActive
           ? 'Аксо работает над запросом…'
           : 'Спросите Аксо…';
     } else {
@@ -1190,7 +1864,7 @@ export class App {
 
   private updateSendState = (): void => {
     const hasText = this.inputEl.value.trim().length > 0;
-    const blocked = this.agentTurn || this.permission !== null;
+    const blocked = this.wsTurnActive || this.permission !== null || this.replayActive;
     this.sendEl.disabled = !hasText || blocked;
     this.dockEl.classList.toggle('has-text', hasText);
   };
@@ -1249,8 +1923,18 @@ export class App {
 
   private onReplyClose = (): void => {
     this.haptics.fire('tap');
+    this.wsTurnActive = false;
     this.speaker.stop();
-    this.hideReply();
+    if (this.replayActive) {
+      this.stopReplay(true);
+    } else {
+      this.hideReply();
+      if (this.replay !== null) {
+        this.replay = null;
+        this.replayIndex = -1;
+        this.renderTrace();
+      }
+    }
     if (this.fsm.current === 'response' || this.fsm.current === 'error') this.go('idle', 'user');
   };
 
@@ -1304,7 +1988,7 @@ export class App {
 
   private onSubmit = (e: SubmitEvent): void => {
     e.preventDefault();
-    if (this.agentTurn || this.permission) return;
+    if (this.wsTurnActive || this.permission || this.replayActive) return;
     const text = this.inputEl.value.trim();
     if (!text) {
       if (this.fsm.current === 'listening' && !this.client.isConnected) {
@@ -1320,7 +2004,9 @@ export class App {
       if (sent) {
         this.inputEl.value = '';
         this.inputEl.blur();
-        this.agentTurn = true;
+        this.wsTurnActive = true;
+        this.pendingPrompt = text;
+        this.traceNotice = null;
         this.speaker.stop();
         this.showReplyPending(text, 'Ответ AKCO', 'Аксо думает…');
         this.go('thinking', 'agent');
@@ -1337,7 +2023,7 @@ export class App {
   };
 
   private onMicClick = (): void => {
-    if (this.client.isConnected || this.agentTurn) return;
+    if (this.client.isConnected || this.wsTurnActive || this.replayActive) return;
     if (this.fsm.current === 'listening') {
       this.haptics.fire('tap');
       this.runPipeline({});
@@ -1350,9 +2036,16 @@ export class App {
   // ── State selection / rail ────────────────────────────────────────────────
 
   private selectState(id: AgentState, reason: TransitionReason = 'user', fromRail = false): void {
-    if (this.agentTurn && this.client.isConnected) {
+    if (this.wsTurnActive && this.client.isConnected) {
       this.haptics.fire('tap');
       return;
+    }
+    if (this.replayActive) this.stopReplay(true);
+    if (this.replay !== null) {
+      this.replay = null;
+      this.replayIndex = -1;
+      this.traceNotice = null;
+      this.renderTrace();
     }
     this.cancelDemo(true);
     const changed = this.go(id, reason);
@@ -1384,10 +2077,11 @@ export class App {
   };
 
   private onSleepToggle = (): void => {
-    if (this.agentTurn && this.client.isConnected) {
+    if (this.wsTurnActive && this.client.isConnected) {
       this.haptics.fire('tap');
       return;
     }
+    if (this.replayActive) this.stopReplay(true);
     if (this.fsm.current === 'sleep') {
       this.cancelDemo(true);
       this.go('idle', 'user');
@@ -1423,11 +2117,15 @@ export class App {
         this.closeSettings(true);
         return;
       }
+      if (this.traceOpen) {
+        this.closeTrace(true);
+        return;
+      }
       if (this.permission) {
         this.respondPermission(false);
         return;
       }
-      if (this.agentTurn) return;
+      if (this.wsTurnActive) return;
       if (this.railOpen && !this.isDesktop()) {
         this.closeRail(true);
         return;

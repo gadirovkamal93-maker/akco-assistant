@@ -1,6 +1,6 @@
 import json
 import httpx
-from app.core.security import tool_parameter_schema
+from app.core.security import get_tool_json_schema
 from app.llm.base import ChatMessage, LLMError, LLMProvider, LLMResponse, ModelVendor, ToolCallRequest
 
 DEFAULT_TIMEOUT_SEC = 30.0
@@ -13,11 +13,22 @@ def _openai_tools(tools: dict) -> list[dict]:
             "function": {
                 "name": name,
                 "description": spec["description"],
-                "parameters": tool_parameter_schema(name),
+                "parameters": get_tool_json_schema(name),
             },
         }
         for name, spec in tools.items()
     ]
+
+
+def _tool_name(m: ChatMessage) -> str:
+    return m.tool_name or m.name or "tool"
+
+
+def _openai_payload(messages: list[ChatMessage], tools: dict | None, model: str) -> dict:
+    payload: dict = {"model": model, "messages": _openai_messages(messages)}
+    if tools:
+        payload["tools"] = _openai_tools(tools)
+    return payload
 
 
 def _openai_messages(messages: list[ChatMessage]) -> list[dict]:
@@ -67,12 +78,7 @@ class OpenAIProvider(LLMProvider):
         tools: dict | None = None,
         model: str | None = None,
     ) -> LLMResponse:
-        payload: dict = {
-            "model": model or self.default_model,
-            "messages": _openai_messages(messages),
-        }
-        if tools:
-            payload["tools"] = _openai_tools(tools)
+        payload = _openai_payload(messages, tools, model or self.default_model)
         try:
             async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT_SEC) as client:
                 resp = await client.post(
@@ -138,6 +144,27 @@ def _claude_messages(messages: list[ChatMessage]) -> list[dict]:
     return chat
 
 
+def _claude_payload(messages: list[ChatMessage], tools: dict | None, model: str) -> dict:
+    system_parts = [m.content for m in messages if m.role == "system"]
+    payload: dict = {
+        "model": model,
+        "max_tokens": 1024,
+        "messages": _claude_messages(messages),
+    }
+    if system_parts:
+        payload["system"] = "\n".join(system_parts)
+    if tools:
+        payload["tools"] = [
+            {
+                "name": name,
+                "description": spec["description"],
+                "input_schema": get_tool_json_schema(name),
+            }
+            for name, spec in tools.items()
+        ]
+    return payload
+
+
 class ClaudeProvider(LLMProvider):
     vendor = ModelVendor.CLAUDE
 
@@ -151,23 +178,7 @@ class ClaudeProvider(LLMProvider):
         tools: dict | None = None,
         model: str | None = None,
     ) -> LLMResponse:
-        system_parts = [m.content for m in messages if m.role == "system"]
-        payload: dict = {
-            "model": model or self.default_model,
-            "max_tokens": 1024,
-            "messages": _claude_messages(messages),
-        }
-        if system_parts:
-            payload["system"] = "\n".join(system_parts)
-        if tools:
-            payload["tools"] = [
-                {
-                    "name": name,
-                    "description": spec["description"],
-                    "input_schema": tool_parameter_schema(name),
-                }
-                for name, spec in tools.items()
-            ]
+        payload = _claude_payload(messages, tools, model or self.default_model)
         try:
             async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT_SEC) as client:
                 resp = await client.post(
@@ -224,7 +235,7 @@ def _gemini_contents(messages: list[ChatMessage]) -> list[dict]:
                 payload = {"result": m.content}
             part = {
                 "functionResponse": {
-                    "name": m.name or "tool",
+                    "name": _tool_name(m),
                     "response": payload if isinstance(payload, dict) else {"result": payload},
                 }
             }
@@ -241,6 +252,27 @@ def _gemini_contents(messages: list[ChatMessage]) -> list[dict]:
     return contents
 
 
+def _gemini_payload(messages: list[ChatMessage], tools: dict | None, model: str) -> dict:
+    system_parts = [m.content for m in messages if m.role == "system"]
+    payload: dict = {"contents": _gemini_contents(messages)}
+    if system_parts:
+        payload["systemInstruction"] = {"parts": [{"text": "\n".join(system_parts)}]}
+    if tools:
+        payload["tools"] = [
+            {
+                "functionDeclarations": [
+                    {
+                        "name": name,
+                        "description": spec["description"],
+                        "parameters": get_tool_json_schema(name),
+                    }
+                    for name, spec in tools.items()
+                ]
+            }
+        ]
+    return payload
+
+
 class GeminiProvider(LLMProvider):
     vendor = ModelVendor.GEMINI
 
@@ -255,23 +287,7 @@ class GeminiProvider(LLMProvider):
         model: str | None = None,
     ) -> LLMResponse:
         target_model = model or self.default_model
-        system_parts = [m.content for m in messages if m.role == "system"]
-        payload: dict = {"contents": _gemini_contents(messages)}
-        if system_parts:
-            payload["systemInstruction"] = {"parts": [{"text": "\n".join(system_parts)}]}
-        if tools:
-            payload["tools"] = [
-                {
-                    "functionDeclarations": [
-                        {
-                            "name": name,
-                            "description": spec["description"],
-                            "parameters": tool_parameter_schema(name),
-                        }
-                        for name, spec in tools.items()
-                    ]
-                }
-            ]
+        payload = _gemini_payload(messages, tools, target_model)
         try:
             async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT_SEC) as client:
                 resp = await client.post(
@@ -325,12 +341,23 @@ def _ollama_messages(messages: list[ChatMessage]) -> list[dict]:
             )
         elif m.role == "tool":
             item: dict = {"role": "tool", "content": m.content}
-            if m.name:
-                item["tool_name"] = m.name
+            if m.tool_name or m.name:
+                item["tool_name"] = _tool_name(m)
             out.append(item)
         else:
             out.append({"role": m.role, "content": m.content})
     return out
+
+
+def _ollama_payload(messages: list[ChatMessage], tools: dict | None, model: str) -> dict:
+    payload: dict = {
+        "model": model,
+        "messages": _ollama_messages(messages),
+        "stream": False,
+    }
+    if tools:
+        payload["tools"] = _openai_tools(tools)
+    return payload
 
 
 class OllamaProvider(LLMProvider):
@@ -346,13 +373,7 @@ class OllamaProvider(LLMProvider):
         tools: dict | None = None,
         model: str | None = None,
     ) -> LLMResponse:
-        payload: dict = {
-            "model": model or self.default_model,
-            "messages": _ollama_messages(messages),
-            "stream": False,
-        }
-        if tools:
-            payload["tools"] = _openai_tools(tools)
+        payload = _ollama_payload(messages, tools, model or self.default_model)
         try:
             async with httpx.AsyncClient(timeout=60.0) as client:
                 resp = await client.post(f"{self.base_url}/api/chat", json=payload)

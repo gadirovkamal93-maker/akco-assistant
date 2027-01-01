@@ -116,13 +116,14 @@ class TestAgentCore(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Заметка сохранена", reply)
             self.assertEqual(len(session.audit_log), 1)
             self.assertTrue(session.audit_log[0].approved)
-            self.assertTrue(any(e["entity_state"] == "awaiting_permission" for e in events))
+            perm_event = next(e for e in events if e.get("type") == "permission_request")
+            self.assertEqual(perm_event["entity_state"], "working")
 
             err_provider = MockProvider([LLMError("timeout")])
             err_events: list[dict] = []
             err_session = AgentSession(provider=err_provider, profile=UserProfile(), allowed_roots=[root])
             await err_session.run_turn("Привет", ask_perm, lambda e: self._collect(err_events, e))
-            self.assertTrue(any(e["entity_state"] == "error" for e in err_events))
+            self.assertTrue(any(e.get("entity_state") == "error" for e in err_events))
 
     @staticmethod
     async def _collect(buf: list[dict], ev: dict) -> None:

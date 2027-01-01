@@ -26,6 +26,14 @@ class TrashArgs(BaseModel):
     target: str = Field(min_length=1, max_length=500)
 
 
+class EditFileArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    file_path: str = Field(min_length=1, max_length=500)
+    old_text: str = Field(min_length=1, max_length=20_000)
+    new_text: str = Field(min_length=0, max_length=20_000)
+    replace_all: bool = False
+
+
 class EmptyArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -36,17 +44,43 @@ TOOL_ARG_SCHEMAS: dict[str, type[BaseModel]] = {
     "analyze_storage": EmptyArgs,
     "save_voice_note": SaveNoteArgs,
     "move_to_trash": TrashArgs,
+    "edit_text_file": EditFileArgs,
 }
 
 
-def tool_parameter_schema(tool_name: str) -> dict:
-    """JSON schema for a tool's arguments, shared by every LLM provider adapter."""
+def _strip_titles(value):
+    """Recursively drop pydantic's cosmetic `title` metadata for provider schemas.
+
+    Keys inside `properties` / `$defs` are user/model names (a tool really has a
+    field called `title`), so they are preserved while their schemas are cleaned.
+    """
+    if isinstance(value, dict):
+        out: dict = {}
+        for key, item in value.items():
+            if key == "title":
+                # Metadata key, unless we are inside a properties map (handled below).
+                continue
+            if key in ("properties", "$defs", "definitions") and isinstance(item, dict):
+                out[key] = {name: _strip_titles(schema) for name, schema in item.items()}
+            else:
+                out[key] = _strip_titles(item)
+        return out
+    if isinstance(value, list):
+        return [_strip_titles(item) for item in value]
+    return value
+
+
+def get_tool_json_schema(tool_name: str) -> dict:
+    """Real JSON schema for a tool's arguments, shared by every LLM provider adapter."""
     model = TOOL_ARG_SCHEMAS.get(tool_name)
     if model is None:
         return {"type": "object", "properties": {}, "additionalProperties": True}
-    schema = model.model_json_schema()
-    schema.pop("title", None)
-    return schema
+    return _strip_titles(model.model_json_schema())
+
+
+def tool_parameter_schema(tool_name: str) -> dict:
+    """Backward-compatible alias for get_tool_json_schema."""
+    return get_tool_json_schema(tool_name)
 
 
 def validate_tool_arguments(tool_name: str, raw_args: dict) -> tuple[bool, dict | str]:

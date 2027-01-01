@@ -14,6 +14,10 @@ class PermissionRequest(BaseModel):
     description: str
     parameters: dict = Field(default_factory=dict)
     risk_level: RiskLevel = RiskLevel.CONFIRM
+    # Human-readable explanation and a unified-diff / change preview shown
+    # in the permission card before the user approves anything.
+    reason: str = ""
+    diff: str = ""
 
 
 class ActionAuditEntry(BaseModel):

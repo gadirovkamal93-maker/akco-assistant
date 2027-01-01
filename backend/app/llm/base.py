@@ -22,7 +22,8 @@ class ChatMessage(BaseModel):
     # Assistant messages may carry tool calls; tool messages carry the matching result.
     tool_calls: list[ToolCallRequest] = Field(default_factory=list)
     tool_call_id: str | None = None
-    name: str | None = None
+    tool_name: str | None = None
+    name: str | None = None  # legacy alias for tool_name
 
 
 class LLMResponse(BaseModel):

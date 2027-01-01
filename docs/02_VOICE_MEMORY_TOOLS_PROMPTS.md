@@ -24,10 +24,11 @@
 | C→S | `cancel` | `request_id` | `Escape` во время запроса |
 | S→C | `status` | `entity_state: "thinking" \| "working"`, `detail?` | `setState(entity_state)` |
 | S→C | `token` | `request_id`, `delta` | дописывание текста в карточке ответа |
-| S→C | `permission_request` | `request: {request_id, action_name, description, parameters, risk_level}` | карточка «Разрешить / Отклонить»; состояние остаётся `working`, контур «дышит» |
+| S→C | `permission_request` | `entity_state: "working"`, `request: {request_id, action_name, description, parameters, risk_level, reason, diff}` | карточка «Разрешить / Отклонить» с unified-diff, причиной и риском; состояние остаётся `working`, контур «дышит» |
 | C→S | `permission_response` | `request_id`, `approved` | — |
 | S→C | `response` | `request_id`, `message`, `tokens_used` | `setState('response')` + финальный текст |
 | S→C | `error` | `message`, `code?` | `setState('error')` + текст ошибки |
+| S→C | `trace` | `turn_id`, `seq`, `at`, `kind` (`turn_started` / `model_call` / `tool_call` / `permission_request` / `permission_decision` / `tool_result` / `assistant_reply` / `error`) + поля шага | панель «Трасса действий»: живой журнал шагов; готовый ход экспортируется в `akco.replay.v1` и проигрывается в браузере |
 | S→C | `stt_partial` / `stt_final` | `text`, `request_id` | `listening` → после `stt_final` уходит `chat` |
 | S→C | `tts_start` / `tts_chunk` / `tts_end` | `request_id`, `format`, `sample_rate`, `data?` | воспроизведение; амплитуда → `window.AKCO.pushAudioLevel(level)` |
 

@@ -1,4 +1,5 @@
 import json
+import time
 import uuid
 from pathlib import Path
 from typing import Awaitable, Callable
@@ -9,7 +10,9 @@ from app.llm.base import ChatMessage, LLMError, LLMProvider
 from app.tools.system import (
     TOOL_REGISTRY,
     analyze_storage,
+    edit_text_file,
     move_to_trash,
+    preview_tool,
     read_local_file,
     save_voice_note,
     search_local_files,
@@ -78,6 +81,14 @@ class AgentSession:
             )
         if name == "move_to_trash":
             return move_to_trash(target=Path(args["target"]), allowed_roots=self.allowed_roots)
+        if name == "edit_text_file":
+            return edit_text_file(
+                file_path=Path(args["file_path"]),
+                old_text=args["old_text"],
+                new_text=args["new_text"],
+                replace_all=bool(args.get("replace_all", False)),
+                allowed_roots=self.allowed_roots,
+            )
         return {"ok": False, "error": f"Unknown tool: {name}"}
 
     async def run_turn(
@@ -86,17 +97,37 @@ class AgentSession:
         ask_permission: PermissionCallback,
         emit_event: EventCallback,
     ) -> str:
+        turn_id = uuid.uuid4().hex[:12]
+        seq = 0
+
+        async def trace(kind: str, **fields) -> None:
+            """Structured, replayable trace of everything that happens in this turn."""
+            nonlocal seq
+            seq += 1
+            await emit_event({
+                "type": "trace",
+                "turn_id": turn_id,
+                "seq": seq,
+                "at": int(time.time() * 1000),
+                "kind": kind,
+                **fields,
+            })
+
         if self.total_tokens >= MAX_SESSION_TOKENS:
+            await trace("error", message="Session token budget reached.")
             await emit_event({"type": "error", "entity_state": "error", "message": "Session token budget reached."})
             return "Достигнут лимит токенов текущей сессии."
 
         self.history.append(ChatMessage(role="user", content=user_text))
+        await trace("turn_started", text=user_text)
 
-        for _step in range(MAX_STEPS_PER_TURN):
+        for step_index in range(MAX_STEPS_PER_TURN):
             await emit_event({"type": "status", "entity_state": "thinking"})
+            await trace("model_call", step=step_index)
             try:
                 resp = await self.provider.generate(self.history, tools=TOOL_REGISTRY)
             except LLMError as exc:
+                await trace("error", message=str(exc))
                 await emit_event({"type": "error", "entity_state": "error", "message": str(exc)})
                 return f"Ошибка подключения к модели: {exc}"
 
@@ -104,6 +135,7 @@ class AgentSession:
 
             if not resp.tool_calls:
                 self.history.append(ChatMessage(role="assistant", content=resp.content))
+                await trace("assistant_reply", text=resp.content, tokens_used=self.total_tokens)
                 await emit_event({
                     "type": "response",
                     "entity_state": "response",
@@ -119,6 +151,7 @@ class AgentSession:
             )
 
             for call in resp.tool_calls:
+                await trace("tool_call", tool=call.name, arguments=call.arguments, call_id=call.id)
                 spec = TOOL_REGISTRY.get(call.name)
                 result: dict
                 if not spec:
@@ -130,22 +163,56 @@ class AgentSession:
                     else:
                         risk: RiskLevel = spec["risk"]
                         approved = True
+                        preview_error: dict | None = None
                         if risk == RiskLevel.CONFIRM:
-                            req = PermissionRequest(
-                                request_id=str(uuid.uuid4()),
-                                action_name=call.name,
-                                description=f"Разрешить действие «{call.name}»?",
-                                parameters=parsed_or_err,
-                                risk_level=risk,
-                            )
-                            await emit_event({
-                                "type": "permission_request",
-                                "entity_state": "awaiting_permission",
-                                "request": req.model_dump(),
-                            })
-                            approved = await ask_permission(req)
+                            # Build the change preview BEFORE asking: the user must see
+                            # the exact diff and the reason before approving anything.
+                            preview = preview_tool(call.name, parsed_or_err, self.allowed_roots) or {}
+                            if preview.get("ok") is False:
+                                # Context Guard: never ask the user to approve an action
+                                # that cannot be applied (missing file, no unique match,
+                                # path outside allowed roots). Return the error to the model.
+                                preview_error = {
+                                    "ok": False,
+                                    "error": str(preview.get("error") or "Action preview failed."),
+                                }
+                            else:
+                                diff_text = str(preview.get("diff") or spec.get("diff") or "")
+                                reason_text = str(spec.get("reason") or "")
+                                req = PermissionRequest(
+                                    request_id=str(uuid.uuid4()),
+                                    action_name=call.name,
+                                    description=f"Разрешить действие «{call.name}»?",
+                                    parameters=parsed_or_err,
+                                    risk_level=risk,
+                                    reason=reason_text,
+                                    diff=diff_text,
+                                )
+                                await trace(
+                                    "permission_request",
+                                    request_id=req.request_id,
+                                    action_name=call.name,
+                                    parameters=parsed_or_err,
+                                    risk_level=risk.value,
+                                    reason=reason_text,
+                                    diff=diff_text,
+                                )
+                                await emit_event({
+                                    "type": "permission_request",
+                                    "entity_state": "working",
+                                    "request": req.model_dump(),
+                                })
+                                approved = await ask_permission(req)
+                                await trace(
+                                    "permission_decision",
+                                    request_id=req.request_id,
+                                    action_name=call.name,
+                                    approved=approved,
+                                )
 
-                        if approved:
+                        if preview_error is not None:
+                            result = preview_error
+                        elif approved:
                             await emit_event({
                                 "type": "status",
                                 "entity_state": "working",
@@ -155,23 +222,32 @@ class AgentSession:
                         else:
                             result = {"ok": False, "error": "Denied by user."}
 
-                        self.audit_log.append(
-                            ActionAuditEntry(
-                                action_name=call.name,
-                                risk_level=risk,
-                                approved=approved,
-                                summary=json.dumps(result, ensure_ascii=False)[:200],
+                        if preview_error is None:
+                            self.audit_log.append(
+                                ActionAuditEntry(
+                                    action_name=call.name,
+                                    risk_level=risk,
+                                    approved=approved,
+                                    summary=json.dumps(result, ensure_ascii=False)[:200],
+                                )
                             )
-                        )
 
+                await trace(
+                    "tool_result",
+                    tool=call.name,
+                    ok=bool(result.get("ok", True)),
+                    summary=json.dumps(result, ensure_ascii=False)[:400],
+                )
                 self.history.append(
                     ChatMessage(
                         role="tool",
                         content=json.dumps(result, ensure_ascii=False),
                         tool_call_id=call.id,
+                        tool_name=call.name,
                         name=call.name,
                     )
                 )
 
+        await trace("error", message="Max agent steps reached.")
         await emit_event({"type": "error", "entity_state": "error", "message": "Max agent steps reached."})
         return "Достигнут лимит шагов на одну задачу."

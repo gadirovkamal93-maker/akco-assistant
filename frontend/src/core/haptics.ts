@@ -95,7 +95,11 @@ export class Haptics {
       }
     }
 
-    if (this._supported) {
+    // Browsers reject navigator.vibrate until the user has interacted with the
+    // page (and log a console error). Replays and auto-demos may fire haptics
+    // before any gesture, so skip vibration quietly in that case.
+    const activation = (navigator as Navigator & { userActivation?: { hasBeenActive?: boolean } }).userActivation;
+    if (this._supported && (!activation || activation.hasBeenActive !== false)) {
       try {
         navigator.vibrate([...pattern]);
         this._last = { kind, at: now, transport: 'vibration' };

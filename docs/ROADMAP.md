@@ -30,8 +30,16 @@
 **Goal:** Safe, permission-gated computer control and on-screen action explanation.
 - [x] Permission Gate UI modal (Approve / Deny every sensitive action) — backend waits for the decision with a timeout and writes the audit log.
 - [x] File management & workspace setup tools (notes, file search/read, Windows Recycle Bin / macOS Trash, disk usage).
+- [x] Live action trace + portable replay: ordered `trace` events (request → model → tool → permission → result → reply), trace panel with saved turns, JSON export (`akco.replay.v1`), bundled browser-only demo replay (`?replay=demo`).
 - [ ] Safe macOS optimization tools (disk/cache analysis, cleanup with confirmation).
 - [ ] Active window / screen context narration.
+
+## Product hooks (agreed order, 31.12.2026)
+1. **Live action trace + saved replay** (flagship for README/landing) — done: trace panel, JSON export, bundled `data/demo` replay that never touches a visitor's machine.
+2. **Voice-to-Diff + Context Guard** — done: server-side unified diff for `edit_text_file`, Markdown preview for `save_voice_note`, trash preview for `move_to_trash`; reason + risk + diff in the permission card; approve applies, deny leaves the file untouched; invalid previews never reach the card and are returned to the model as tool errors; diff/reason are kept in the trace.
+3. **Local voice secretary to Markdown** — quick practical bonus on top of the notes tool and server TTS.
+4. **Then the rest of the backlog:** streaming tokens, server TTS in the socket loop, Task History + undo,
+   Personality System expansion, Autonomous Agent Mode, Skills Marketplace, Visual Computer Vision.
 
 ## Stage 4: Intelligence & Commercial Polish
 **Goal:** Multi-agent routing, custom workflows, packaging for distribution.

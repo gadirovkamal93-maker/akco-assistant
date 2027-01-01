@@ -3,6 +3,8 @@
  * The visual prototype stays fully usable in demo mode when the core is offline.
  */
 
+import type { TraceEvent } from './trace';
+
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected';
 
 export interface VoicePreset {
@@ -68,6 +70,10 @@ export interface PermissionRequestView {
   description: string;
   parameters: Record<string, unknown>;
   risk_level: string;
+  /** Why the agent wants this action (tool metadata). */
+  reason?: string;
+  /** Unified-diff / change preview shown before approval. */
+  diff?: string;
 }
 
 export type AgentStateEventName = 'thinking' | 'working' | 'response' | 'error' | 'idle' | string;
@@ -78,7 +84,8 @@ export type AgentEvent =
   | { type: 'permission_request'; entity_state?: string; request: PermissionRequestView }
   | { type: 'response'; entity_state?: string; message: string; tokens_used?: number }
   | { type: 'error'; entity_state?: string; message: string }
-  | { type: 'profile_updated'; voice: VoicePreset; personality: PersonalityPreset; profile: ProfileInfo };
+  | { type: 'profile_updated'; voice: VoicePreset; personality: PersonalityPreset; profile: ProfileInfo }
+  | TraceEvent;
 
 export interface ConfigurePayload {
   vendor: string;

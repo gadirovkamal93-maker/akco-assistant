@@ -1,0 +1,78 @@
+{
+  "format": "akco.replay.v1",
+  "title": "Заметка в Markdown через permission gate",
+  "createdAt": "2026-12-30T23:49:09.324Z",
+  "source": "demo",
+  "provider": "openai",
+  "model": "mock-model",
+  "prompt": "Сохрани заметку о встрече: созвон в 15:00, обсудить релиз.",
+  "steps": [
+    {
+      "seq": 1,
+      "kind": "turn_started",
+      "text": "Сохрани заметку о встрече: созвон в 15:00, обсудить релиз.",
+      "after": 0
+    },
+    {
+      "seq": 2,
+      "kind": "model_call",
+      "step": 0,
+      "after": 700
+    },
+    {
+      "seq": 3,
+      "kind": "tool_call",
+      "tool": "save_voice_note",
+      "arguments": {
+        "title": "Встреча команды",
+        "content": "Созвон в 15:00 — обсудить релиз."
+      },
+      "call_id": "call_e2e_1",
+      "after": 700
+    },
+    {
+      "seq": 4,
+      "kind": "permission_request",
+      "request_id": "f3fcbb2a-5504-416f-b25c-585a5558fe33",
+      "action_name": "save_voice_note",
+      "parameters": {
+        "title": "Встреча команды",
+        "content": "Созвон в 15:00 — обсудить релиз.",
+        "notes_dir": ""
+      },
+      "risk_level": "confirm",
+      "after": 600
+    },
+    {
+      "seq": 5,
+      "kind": "permission_decision",
+      "request_id": "f3fcbb2a-5504-416f-b25c-585a5558fe33",
+      "action_name": "save_voice_note",
+      "approved": true,
+      "after": 1800
+    },
+    {
+      "seq": 6,
+      "kind": "tool_result",
+      "tool": "save_voice_note",
+      "ok": true,
+      "summary": "{\"ok\": true, \"path\": \"~/Documents/AKCO_Notes/Встреча_команды.md\"}",
+      "after": 900
+    },
+    {
+      "seq": 7,
+      "kind": "model_call",
+      "step": 1,
+      "after": 800
+    },
+    {
+      "seq": 8,
+      "kind": "assistant_reply",
+      "text": "Готово: заметка сохранена в ~/Documents/AKCO_Notes/Встреча_команды.md.",
+      "tokens_used": 40,
+      "after": 900
+    }
+  ],
+  "finalState": "response",
+  "reply": "Готово: заметка сохранена в ~/Documents/AKCO_Notes/Встреча_команды.md."
+}

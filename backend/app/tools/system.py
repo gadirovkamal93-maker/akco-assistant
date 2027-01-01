@@ -4,6 +4,7 @@ Moved here from app/tools/macos.py: the tools never used AppleScript, so they wo
 on every desktop OS. Files always go to the OS trash (Recycle Bin on Windows,
 ~/.Trash on macOS), never permanently deleted.
 """
+import difflib
 import shutil
 import sys
 import time
@@ -60,11 +61,173 @@ def save_voice_note(title: str, content: str, notes_dir: Path, allowed_roots: li
     if not is_path_allowed(notes_dir, allowed_roots):
         return {"ok": False, "error": f"Access denied outside allowed directories: {notes_dir}"}
     notes_dir.mkdir(parents=True, exist_ok=True)
-    safe_name = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in title).strip("_") or "note"
-    target = notes_dir / f"{safe_name}.md"
+    target = _note_target_path(title, notes_dir)
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     target.write_text(f"# {title}\n\n*Created: {stamp}*\n\n{content}\n", encoding="utf-8")
     return {"ok": True, "path": str(target)}
+
+
+def _unified_diff(before: str, after: str, path_label: str) -> str:
+    """Compact unified diff used in the permission card and action trace."""
+    before_lines = before.splitlines(keepends=False)
+    after_lines = after.splitlines(keepends=False)
+    diff = difflib.unified_diff(
+        before_lines,
+        after_lines,
+        fromfile=f"a/{path_label}",
+        tofile=f"b/{path_label}",
+        lineterm="",
+        n=2,
+    )
+    text = "\n".join(diff)
+    # Keep permission payloads small; the full file is never needed in the card.
+    if len(text) > 6000:
+        text = text[:6000] + "\n... [diff truncated]"
+    return text
+
+
+def preview_edit_text_file(
+    file_path: Path,
+    old_text: str,
+    new_text: str,
+    replace_all: bool = False,
+    allowed_roots: list[Path] | None = None,
+) -> dict:
+    """SAFE preview: validate the edit and return the diff without writing."""
+    if not is_path_allowed(file_path, allowed_roots):
+        return {"ok": False, "error": f"Access denied outside allowed directories: {file_path}"}
+    if not file_path.exists() or not file_path.is_file():
+        return {"ok": False, "error": f"File not found: {file_path}"}
+    try:
+        before = file_path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return {"ok": False, "error": "File is not a UTF-8 text file."}
+    occurrences = before.count(old_text)
+    if occurrences == 0:
+        return {"ok": False, "error": "old_text not found in the file; nothing to replace."}
+    if occurrences > 1 and not replace_all:
+        return {
+            "ok": False,
+            "error": f"old_text matches {occurrences} places; set replace_all=true or make it unique.",
+        }
+    if replace_all:
+        after = before.replace(old_text, new_text)
+    else:
+        after = before.replace(old_text, new_text, 1)
+    label = file_path.name
+    return {
+        "ok": True,
+        "path": str(file_path),
+        "occurrences": occurrences,
+        "replacements": occurrences if replace_all else 1,
+        "diff": _unified_diff(before, after, label),
+        "before_chars": len(before),
+        "after_chars": len(after),
+    }
+
+
+def edit_text_file(
+    file_path: Path,
+    old_text: str,
+    new_text: str,
+    replace_all: bool = False,
+    allowed_roots: list[Path] | None = None,
+) -> dict:
+    """CONFIRM: Apply an exact text replacement after the user approved the diff."""
+    preview = preview_edit_text_file(file_path, old_text, new_text, replace_all, allowed_roots)
+    if not preview.get("ok"):
+        return preview
+    before = file_path.read_text(encoding="utf-8")
+    if replace_all:
+        after = before.replace(old_text, new_text)
+    else:
+        after = before.replace(old_text, new_text, 1)
+    file_path.write_text(after, encoding="utf-8")
+    return {
+        "ok": True,
+        "path": str(file_path),
+        "replacements": preview["replacements"],
+        "diff": preview["diff"],
+    }
+
+
+def _note_target_path(title: str, notes_dir: Path) -> Path:
+    safe_name = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in title).strip("_") or "note"
+    return notes_dir / f"{safe_name}.md"
+
+
+def preview_save_voice_note(
+    title: str,
+    content: str,
+    notes_dir: Path,
+    allowed_roots: list[Path] | None = None,
+) -> dict:
+    """SAFE preview: show the Markdown file diff before the note is written."""
+    if not is_path_allowed(notes_dir, allowed_roots):
+        return {"ok": False, "error": f"Access denied outside allowed directories: {notes_dir}"}
+    target = _note_target_path(title, notes_dir)
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    after = f"# {title}\n\n*Created: {stamp}*\n\n{content}\n"
+    before = ""
+    if target.exists() and target.is_file():
+        try:
+            before = target.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            before = ""
+    label = target.name
+    return {
+        "ok": True,
+        "path": str(target),
+        "exists": target.exists(),
+        "diff": _unified_diff(before, after, label),
+    }
+
+
+def preview_move_to_trash(target: Path, allowed_roots: list[Path] | None = None) -> dict:
+    """SAFE preview: describe what disappears from its current location."""
+    if not is_path_allowed(target, allowed_roots):
+        return {"ok": False, "error": f"Access denied outside allowed directories: {target}"}
+    if not target.exists():
+        return {"ok": False, "error": f"Target not found: {target}"}
+    kind = "folder" if target.is_dir() else "file"
+    try:
+        size = target.stat().st_size if target.is_file() else 0
+    except OSError:
+        size = 0
+    diff = (
+        f"--- a/{target.name}\n"
+        f"+++ /dev/null (moved to Recycle Bin / Trash)\n"
+        f"@@\n"
+        f"- {kind}: {target}\n"
+        + (f"- size: {size} bytes\n" if size else "")
+    )
+    return {"ok": True, "path": str(target), "kind": kind, "diff": diff}
+
+
+def preview_tool(name: str, args: dict, allowed_roots: list[Path] | None = None) -> dict | None:
+    """Build the change preview (diff) for a CONFIRM tool without executing it."""
+    try:
+        if name == "edit_text_file":
+            return preview_edit_text_file(
+                file_path=Path(args["file_path"]),
+                old_text=args["old_text"],
+                new_text=args["new_text"],
+                replace_all=bool(args.get("replace_all", False)),
+                allowed_roots=allowed_roots,
+            )
+        if name == "save_voice_note":
+            notes_dir = Path(args.get("notes_dir") or str(Path.home() / "Documents" / "AKCO_Notes"))
+            return preview_save_voice_note(
+                title=args["title"],
+                content=args["content"],
+                notes_dir=notes_dir,
+                allowed_roots=allowed_roots,
+            )
+        if name == "move_to_trash":
+            return preview_move_to_trash(Path(args["target"]), allowed_roots=allowed_roots)
+    except (KeyError, TypeError, OSError) as exc:
+        return {"ok": False, "error": f"Could not build preview: {exc}"}
+    return None
 
 
 def _move_into_folder(target: Path, dest_dir: Path) -> dict:
@@ -129,21 +292,37 @@ TOOL_REGISTRY: dict[str, dict] = {
     "search_local_files": {
         "risk": RiskLevel.SAFE,
         "description": "Search files by name inside allowed user directories (Desktop, Documents, Downloads, Projects).",
+        "diff": "Список путей к файлам по запросу; файлы не изменяются и не удаляются.",
+        "reason": "Пользователь хочет найти файлы без ручного поиска.",
     },
     "read_local_file": {
         "risk": RiskLevel.SAFE,
         "description": "Read a text file inside allowed user directories.",
+        "diff": "Показывает содержимое файла; файловая система не меняется.",
+        "reason": "Пользователю нужно увидеть содержимое файла.",
     },
     "analyze_storage": {
         "risk": RiskLevel.SAFE,
         "description": "Check disk total/used/free space on this computer.",
+        "diff": "Отчёт о занятом и свободном месте на диске; файлы не изменяются.",
+        "reason": "Пользователь хочет оценить место перед очисткой.",
     },
     "save_voice_note": {
         "risk": RiskLevel.CONFIRM,
         "description": "Save a Markdown note to the user's Documents/AKCO_Notes folder.",
+        "diff": "Создаётся новый Markdown-файл (.md) с заголовком и текстом заметки.",
+        "reason": "Пользователь продиктовал текст и хочет сохранить его как заметку.",
     },
     "move_to_trash": {
         "risk": RiskLevel.CONFIRM,
         "description": "Move a file or directory to the OS trash (Windows Recycle Bin / macOS Trash), never permanently delete.",
+        "diff": "Объект перемещается в Корзину; его можно восстановить, окончательного удаления нет.",
+        "reason": "Пользователь хочет убрать файл, но сохранить возможность восстановления.",
+    },
+    "edit_text_file": {
+        "risk": RiskLevel.CONFIRM,
+        "description": "Replace an exact text fragment in a UTF-8 text file; the user sees the unified diff before approval.",
+        "diff": "Точная замена old_text → new_text в одном файле; перед записью показывается unified-diff.",
+        "reason": "Пользователь попросил изменить существующий текстовый файл, код или заметку.",
     },
 }
