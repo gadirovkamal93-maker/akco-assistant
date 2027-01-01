@@ -107,6 +107,12 @@ export function resolveAgentUrl(): string {
   if (fromQuery) return fromQuery;
   const fromEnv = import.meta.env.VITE_AKCO_WS_URL;
   if (typeof fromEnv === 'string' && fromEnv.length > 0) return fromEnv;
+  // Same-origin WebSocket: Vite proxies /ws to the local core (see vite.config.ts),
+  // so dev, preview and HTTPS tunnels all work without mixed-content or CORS issues.
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  if (window.location.host && window.location.protocol.startsWith('http')) {
+    return `${proto}//${window.location.host}/ws/agent`;
+  }
   return 'ws://127.0.0.1:8000/ws/agent';
 }
 
