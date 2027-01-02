@@ -70,6 +70,11 @@ class GuiTypeArgs(BaseModel):
     text: str = Field(min_length=1, max_length=500)
 
 
+class ClipboardArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str | None = Field(default=None, max_length=20_000)
+
+
 TOOL_ARG_SCHEMAS: dict[str, type[BaseModel]] = {
     "search_local_files": SearchFilesArgs,
     "read_local_file": ReadFileArgs,
@@ -83,6 +88,7 @@ TOOL_ARG_SCHEMAS: dict[str, type[BaseModel]] = {
     "open_app": OpenAppArgs,
     "gui_click": GuiClickArgs,
     "gui_type": GuiTypeArgs,
+    "inspect_clipboard": ClipboardArgs,
 }
 
 

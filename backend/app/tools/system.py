@@ -349,4 +349,8 @@ TOOL_REGISTRY: dict[str, dict] = {
         "risk": RiskLevel.CONFIRM,
         "description": "Type text into the currently focused window.",
     },
+    "inspect_clipboard": {
+        "risk": RiskLevel.SAFE,
+        "description": "Read and classify clipboard text on explicit user request, redacting secrets before analysis.",
+    },
 }

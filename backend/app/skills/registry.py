@@ -69,4 +69,12 @@ DEFAULT_SKILLS: list[AgentSkill] = [
         tools=["open_url", "open_app", "gui_click", "gui_type"],
         risk_level=RiskLevel.CONFIRM,
     ),
+    AgentSkill(
+        id="clipboard_whisper",
+        name="Clipboard Whisper",
+        role="Context Assistant",
+        description="Чтение буфера обмена строго по запросу, маскировка секретов, классификация (ошибка/код/ссылка/текст) и 1 быстрая подсказка.",
+        tools=["inspect_clipboard"],
+        risk_level=RiskLevel.SAFE,
+    ),
 ]

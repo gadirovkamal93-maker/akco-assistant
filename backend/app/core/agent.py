@@ -19,6 +19,7 @@ from app.tools.system import (
     save_voice_note,
     search_local_files,
 )
+from app.skills.clipboard import inspect_clipboard
 from app.tools.web_knowledge import get_weather, search_knowledge
 
 PermissionCallback = Callable[[PermissionRequest], Awaitable[bool]]
@@ -106,6 +107,8 @@ class AgentSession:
             return gui_click(x=args["x"], y=args["y"])
         if name == "gui_type":
             return gui_type(text=args["text"])
+        if name == "inspect_clipboard":
+            return inspect_clipboard(text=args.get("text"))
         return {"ok": False, "error": f"Unknown tool: {name}"}
 
     async def run_turn(
