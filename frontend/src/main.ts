@@ -9,6 +9,7 @@ import { AgentClient, resolveAgentUrl } from './core/agent-client';
 import { SpeechSpeaker } from './core/speech';
 import { AkcoScene } from './scene/AkcoScene';
 import { App } from './ui/App';
+import { FirstRunWizard } from './core/wizard';
 import type { AkcoPublicApi } from './types';
 
 const VERSION = '0.1.0';
@@ -34,7 +35,7 @@ function showWebGLFallback(uiRoot: HTMLElement, error: unknown): void {
     </div>`;
 }
 
-function boot(): void {
+function launchApp(): void {
   const sceneRoot = document.getElementById('scene');
   const uiRoot = document.getElementById('ui');
   if (!sceneRoot || !uiRoot) throw new Error('AKCO: #scene or #ui is missing from index.html');
@@ -114,6 +115,28 @@ function boot(): void {
           ? 'standalone demo mode (?demo=1).'
           : 'live chat when connected; automatic demo fallback while the core is offline.'),
     );
+  }
+}
+
+function boot(): void {
+  const wizardRoot = document.getElementById('wizard');
+  if (!wizardRoot) throw new Error('AKCO: #wizard is missing from index.html');
+
+  if (FirstRunWizard.shouldShow()) {
+    // Показать мастер первого запуска поверх основного интерфейса.
+    wizardRoot.hidden = false;
+    const wizard = new FirstRunWizard(wizardRoot);
+    wizard.render();
+    wizard.setOnComplete(() => {
+      wizardRoot.hidden = true;
+      launchApp();
+    });
+    wizard.setOnClose(() => {
+      wizardRoot.hidden = true;
+      launchApp();
+    });
+  } else {
+    launchApp();
   }
 }
 
