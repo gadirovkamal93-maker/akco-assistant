@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+import httpx
 from app.core.agent import AgentSession
 from app.core.permissions import PermissionRequest
 from app.core.persona import (
@@ -13,6 +14,7 @@ from app.core.persona import (
     UserProfile,
     VoiceArchetypeId,
 )
+from app.core.router import classify, route
 from app.llm.base import LLMProvider, ModelVendor
 from app.llm.providers import OllamaProvider, create_provider
 from app.memory.store import LocalMemoryStore
@@ -86,6 +88,31 @@ def _vendor_env(vendor: ModelVendor) -> tuple[str, str, str]:
     else:
         base_url = ""
     return api_key, model, base_url
+
+
+OLLAMA_TAGS_PATH = "/api/tags"
+
+
+async def _detect_ollama(base_url: str = "http://localhost:11434", timeout: float = 1.0) -> bool:
+    """Асинхронно проверяет доступность локального Ollama (таймаут 1 сек)."""
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.get(f"{base_url.rstrip('/')}{OLLAMA_TAGS_PATH}")
+            return resp.status_code == 200
+    except Exception:
+        return False
+
+
+async def _list_ollama_models(base_url: str = "http://localhost:11434") -> list[str]:
+    """Асинхронно возвращает имена установленных моделей Ollama."""
+    try:
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            resp = await client.get(f"{base_url.rstrip('/')}{OLLAMA_TAGS_PATH}")
+            resp.raise_for_status()
+            data = resp.json()
+            return [m.get("name", "") for m in data.get("models", []) if m.get("name")]
+    except Exception:
+        return []
 
 
 def _build_provider(
@@ -186,6 +213,26 @@ async def agent_socket(websocket: WebSocket) -> None:
         if session
         else "API-ключ не задан для выбранного провайдера. Укажите его в настройках."
     )
+
+    # Гибридный роутер: простые команды → Ollama (локально), сложные → облако (по ключу).
+    hybrid_router = os.getenv("AKCO_HYBRID_ROUTER", "false").lower() == "true"
+    ollama_available = False
+    ollama_models_list: list[str] = []
+    sessions: dict[ModelVendor, AgentSession | None] = {vendor: session}
+
+    if hybrid_router:
+        ollama_url = os.getenv("AKCO_OLLAMA_URL", "http://localhost:11434")
+        ollama_available = await _detect_ollama(ollama_url)
+        ollama_models_list = await _list_ollama_models(ollama_url) if ollama_available else []
+        if ollama_available:
+            ollama_session = _build_session(
+                ModelVendor.OLLAMA,
+                "",
+                ollama_models_list[0] if ollama_models_list else DEFAULT_MODELS[ModelVendor.OLLAMA],
+                ollama_url,
+                profile,
+            )
+            sessions[ModelVendor.OLLAMA] = ollama_session
 
     await websocket.send_json(_info_payload("ready", vendor, model, session, profile, llm_error))
 
@@ -298,15 +345,32 @@ async def agent_socket(websocket: WebSocket) -> None:
             user_text = str(data.get("text", "")).strip()
             if not user_text:
                 continue
-            if session is None:
+
+            # Гибридный роутинг: выбираем сессию (Ollama локально или облако по ключу).
+            active_session = session
+            route_reason = ""
+            if hybrid_router:
+                decision = route(
+                    user_text, vendor, ollama_available, keys.get(vendor.value) or api_key
+                )
+                route_reason = decision.reason
+                routed = sessions.get(decision.vendor)
+                if routed is not None:
+                    active_session = routed
+                    # Уведомляем UI о выборе роутера через status с tool-маркером.
+                    await emit_event({
+                        "type": "status",
+                        "entity_state": "thinking",
+                        "tool": f"router:{decision.vendor.value}",
+                    })
+
+            if active_session is None:
                 await websocket.send_json({
                     "type": "error",
                     "entity_state": "error",
                     "message": llm_error or "Модель не настроена. Откройте настройки.",
                 })
                 continue
-
-            active_session = session
 
             async def run_and_persist(text: str = user_text, sess: AgentSession = active_session) -> None:
                 audit_before = len(sess.audit_log)
