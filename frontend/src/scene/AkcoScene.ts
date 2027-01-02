@@ -83,9 +83,9 @@ const PRESETS: Record<AgentState, Preset> = {
     coreSwirl: 0.16,
     coreEnv: 1.55,
     coreRoughness: 0.07,
-    shellEnv: 0.82,
-    shellRoughness: 0.33,
-    shellClearcoat: 0.58,
+    shellEnv: 0.74,
+    shellRoughness: 0.48,
+    shellClearcoat: 0.34,
     contourOpacity: 0.84,
     contourIntensity: 1.55,
     haloOpacity: 0.13,
@@ -149,30 +149,30 @@ const PRESETS: Record<AgentState, Preset> = {
     coreRadius: 0.72,
     coreLobe: 0.165,
     coreThickness: 0.385,
-    coreFluidAmp: 0.078,
-    coreFluidFreq: 1.05,
-    coreFlow: 1.55,
-    coreSwirl: 0.95,
-    coreEnv: 2.3,
-    coreRoughness: 0.048,
-    shellEnv: 1.02,
-    shellRoughness: 0.27,
-    shellClearcoat: 0.68,
-    contourOpacity: 0.93,
-    contourIntensity: 1.86,
-    haloOpacity: 0.22,
-    // Eyes dissolve while the model thinks (concept spec v1.6): pure chrome, no face.
+    coreFluidAmp: 0.042,
+    coreFluidFreq: 0.95,
+    coreFlow: 1.05,
+    coreSwirl: 0.52,
+    coreEnv: 2.2,
+    coreRoughness: 0.05,
+    shellEnv: 0.88,
+    shellRoughness: 0.42,
+    shellClearcoat: 0.42,
+    contourOpacity: 0.9,
+    contourIntensity: 1.65,
+    haloOpacity: 0.18,
+    // Eyes dissolve while the model thinks (concept spec v1.6): pure blue chrome, one calm gleam.
     eyeOpen: 0.86,
     eyeSmile: 0,
     eyeWorry: 0,
     eyeVisibility: 0,
-    ripple: 0.82,
-    orbit: 0.8,
-    orbitSpeed: 0.85,
+    ripple: 0.14,
+    orbit: 0.22,
+    orbitSpeed: 0.48,
     listen: 0,
-    bgGlow: 0.78,
-    stars: 0.66,
-    bloom: 0.36,
+    bgGlow: 0.72,
+    stars: 0.58,
+    bloom: 0.31,
     coreColor: '#8fb6f5',
     contourColor: '#cfe2ff',
     bgTint: '#1f3354',
@@ -231,9 +231,9 @@ const PRESETS: Record<AgentState, Preset> = {
     shellEnv: 0.98,
     shellRoughness: 0.29,
     shellClearcoat: 0.66,
-    contourOpacity: 1.0,
-    contourIntensity: 2.05,
-    haloOpacity: 0.32,
+    contourOpacity: 0.96,
+    contourIntensity: 1.72,
+    haloOpacity: 0.22,
     eyeOpen: 1.0,
     eyeSmile: 1.0,
     eyeWorry: 0,
@@ -242,9 +242,9 @@ const PRESETS: Record<AgentState, Preset> = {
     orbit: 0,
     orbitSpeed: 0,
     listen: 0,
-    bgGlow: 0.86,
-    stars: 0.62,
-    bloom: 0.37,
+    bgGlow: 0.74,
+    stars: 0.56,
+    bloom: 0.3,
     coreColor: '#f1dfc6',
     contourColor: '#fff1d9',
     bgTint: '#4c3a28',
@@ -1035,13 +1035,16 @@ export class AkcoScene {
     const errorFade = clamp(1 - this.errorAge / 0.9);
     const errorKick = Math.exp(-this.errorAge * 5.2);
 
-    // Wake-up sweep along the contour ────────────────────────────────────────
+    // Wake-up sweep or single calm gleam along the contour in thinking ───────
     let sweepStrength = 0;
     let sweepHead = 0;
     if (this.wakeActive) {
       const p = this.wakeProgress;
       sweepStrength = smoothstep(clamp(p * 7)) * (1 - smoothstep(clamp((p - 0.72) / 0.28)));
       sweepHead = p * (TAU + 1.05);
+    } else if (this.state === 'thinking') {
+      sweepStrength = 0.65 * motion;
+      sweepHead = (this.time * 1.35) % TAU;
     }
 
     // Smooth numeric targets (snappier on listening, calmer into sleep) ──────

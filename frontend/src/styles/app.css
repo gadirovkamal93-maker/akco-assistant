@@ -2535,3 +2535,33 @@ select.field__control option {
   mask-composite: exclude;
   pointer-events: none;
 }
+
+/* ── Elastic Soft-Press (Matte -> Latex Sheen) & Calm Tactile Feel ──────── */
+.glass-icon,
+.rail-item,
+.dock__mic,
+.dock__send,
+.perm__btn,
+.density-pill,
+.settings-btn {
+  transition:
+    transform 0.24s cubic-bezier(0.22, 1.35, 0.36, 1),
+    background-color 0.22s ease,
+    border-color 0.22s ease,
+    box-shadow 0.24s ease,
+    filter 0.2s ease;
+}
+
+.glass-icon:active,
+.rail-item:active,
+.dock__mic:active,
+.dock__send:not(:disabled):active,
+.perm__btn:active,
+.density-pill:active,
+.settings-btn:active {
+  transform: scale(0.97) translateY(0.5px);
+  filter: brightness(1.07);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    inset 0 -1px 6px rgba(0, 0, 0, 0.35);
+}

@@ -1929,10 +1929,33 @@ export class App {
     this.dockEl.classList.toggle('has-text', hasText);
   };
 
+  private dockLightTargetX = 0;
+  private dockLightTargetY = 0;
+  private dockLightX = 0;
+  private dockLightY = 0;
+  private dockLightRaf = 0;
+
   private onDockPointerMove = (e: PointerEvent): void => {
     const rect = this.dockEl.getBoundingClientRect();
-    this.dockEl.style.setProperty('--mx', `${e.clientX - rect.left}px`);
-    this.dockEl.style.setProperty('--my', `${e.clientY - rect.top}px`);
+    this.dockLightTargetX = e.clientX - rect.left;
+    this.dockLightTargetY = e.clientY - rect.top;
+    if (!this.dockLightRaf) {
+      const step = () => {
+        this.dockLightX += (this.dockLightTargetX - this.dockLightX) * 0.14;
+        this.dockLightY += (this.dockLightTargetY - this.dockLightY) * 0.14;
+        this.dockEl.style.setProperty('--mx', `${this.dockLightX.toFixed(1)}px`);
+        this.dockEl.style.setProperty('--my', `${this.dockLightY.toFixed(1)}px`);
+        if (
+          Math.abs(this.dockLightTargetX - this.dockLightX) > 0.35 ||
+          Math.abs(this.dockLightTargetY - this.dockLightY) > 0.35
+        ) {
+          this.dockLightRaf = requestAnimationFrame(step);
+        } else {
+          this.dockLightRaf = 0;
+        }
+      };
+      this.dockLightRaf = requestAnimationFrame(step);
+    }
   };
 
   private setTypingLabel(text: string): void {

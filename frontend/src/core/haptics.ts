@@ -7,6 +7,8 @@ import type { AgentState } from './states';
  */
 export type HapticKind =
   | 'tap'
+  | 'press'
+  | 'release'
   | 'select'
   | 'wake'
   | 'listening'
@@ -18,14 +20,16 @@ export type HapticKind =
 
 export const HAPTIC_PATTERNS: Record<HapticKind, readonly number[]> = {
   tap: [7],
-  select: [10],
+  press: [6],
+  release: [4],
+  select: [9],
   wake: [8, 28, 14],
   listening: [10, 44, 10],
   thinking: [6, 36, 12],
   working: [9, 38, 9],
-  success: [14, 66, 24],
-  error: [52, 46, 110],
-  sleep: [22],
+  success: [10, 56, 18],
+  error: [18, 42, 24],
+  sleep: [20],
 };
 
 /** Runtime list of valid haptic kinds (used to validate bridge calls). */
