@@ -1,4 +1,5 @@
 import os
+import sys
 import sqlite3
 import tempfile
 import unittest
@@ -870,6 +871,134 @@ class TestProviderRequests(unittest.IsolatedAsyncioTestCase):
         claude_sent = _FakeAsyncClient.last_post["json"]
         self.assertEqual(claude_sent["tools"][0]["input_schema"]["type"], "object")
         self.assertNotIn("title", claude_sent["tools"][0]["input_schema"])
+
+
+class TestSmartTidy(unittest.TestCase):
+    """Тесты модуля Smart Tidy (разбор папки Загрузки с откатом)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.downloads = Path(self.tmp.name) / "Downloads"
+        self.downloads.mkdir(parents=True)
+        self.undo_dir = Path(self.tmp.name) / ".akco" / "undo"
+        self.undo_dir.mkdir(parents=True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _patch_tidy(self):
+        """Возвращает список активных патчей для tidy модуля."""
+        return [
+            patch.object(
+                sys.modules["app.skills.tidy_downloads"], "_downloads_dir", return_value=self.downloads
+            ),
+            patch.object(
+                sys.modules["app.skills.tidy_downloads"], "UNDO_DIR", self.undo_dir
+            ),
+            patch.object(
+                sys.modules["app.skills.tidy_downloads"], "DEFAULT_ALLOWED_ROOTS", [self.downloads]
+            ),
+        ]
+
+    def _run_patched(self, fn):
+        """Выполняет функцию с активными патчами tidy."""
+        patches = self._patch_tidy()
+        for p in patches:
+            p.start()
+        try:
+            return fn()
+        finally:
+            for p in patches:
+                p.stop()
+
+    def test_plan_tidy_downloads_returns_empty_when_no_files(self):
+        """SAFE: пустая папка Загрузки — пустой план."""
+        from app.skills.tidy_downloads import plan_tidy_downloads
+
+        result = self._run_patched(lambda: plan_tidy_downloads(allowed_roots=[self.downloads]))
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["files"], [])
+        self.assertEqual(result["plan"], [])
+
+    def test_plan_tidy_downloads_categorizes_files(self):
+        """SAFE: файлы классифицируются по расширениям, инсталляторы помечаются в Корзину."""
+        from app.skills.tidy_downloads import plan_tidy_downloads
+
+        (self.downloads / "report.pdf").write_text("pdf", encoding="utf-8")
+        (self.downloads / "photo.jpg").write_text("jpg", encoding="utf-8")
+        (self.downloads / "setup.exe").write_text("exe", encoding="utf-8")
+        (self.downloads / "archive.zip").write_text("zip", encoding="utf-8")
+
+        result = self._run_patched(
+            lambda: plan_tidy_downloads(allowed_roots=[self.downloads])
+        )
+
+        self.assertTrue(result["ok"])
+        names = {f["name"] for f in result["files"]}
+        self.assertEqual(names, {"report.pdf", "photo.jpg", "setup.exe", "archive.zip"})
+
+        setup = next(f for f in result["files"] if f["name"] == "setup.exe")
+        self.assertTrue(setup["trash"])
+        self.assertEqual(setup["category"], "Инсталляторы")
+
+        pdf = next(f for f in result["files"] if f["name"] == "report.pdf")
+        self.assertFalse(pdf["trash"])
+        self.assertEqual(pdf["category"], "Документы")
+
+        # План содержит все файлы с действиями
+        self.assertEqual(len(result["plan"]), 4)
+        trash_actions = [p for p in result["plan"] if p["action"] == "move_to_trash"]
+        self.assertEqual(len(trash_actions), 1)
+
+    def test_apply_tidy_downloads_moves_to_trash_and_creates_manifest(self):
+        """CONFIRM: apply перемещает файлы в Корзину и сохраняет манифест."""
+        from app.skills.tidy_downloads import plan_tidy_downloads, apply_tidy_downloads
+
+        (self.downloads / "setup.exe").write_text("exe", encoding="utf-8")
+        (self.downloads / "notes.txt").write_text("txt", encoding="utf-8")
+
+        def run():
+            plan_result = plan_tidy_downloads(allowed_roots=[self.downloads])
+            self.assertTrue(plan_result["ok"])
+            apply_result = apply_tidy_downloads(
+                plan_result["plan"], allowed_roots=[self.downloads]
+            )
+            self.assertTrue(apply_result["ok"])
+            self.assertGreaterEqual(len(apply_result["moved"]), 1)
+
+            # Проверяем, что манифест создан
+            manifests = list(self.undo_dir.glob("tidy_*.json"))
+            self.assertEqual(len(manifests), 1)
+            return apply_result
+
+        self._run_patched(run)
+
+    def test_undo_last_tidy_restores_categorized_files(self):
+        """CONFIRM: undo возвращает файлы из категориальных папок."""
+        from app.skills.tidy_downloads import (
+            plan_tidy_downloads,
+            apply_tidy_downloads,
+            undo_last_tidy,
+        )
+
+        (self.downloads / "report.pdf").write_text("pdf", encoding="utf-8")
+
+        def run():
+            plan_result = plan_tidy_downloads(allowed_roots=[self.downloads])
+            apply_result = apply_tidy_downloads(
+                plan_result["plan"], allowed_roots=[self.downloads]
+            )
+            self.assertTrue(apply_result["ok"])
+
+            # Находим перемещённый в категорию файл
+            moved_to_category = [m for m in apply_result["moved"] if m["action"] == "move_to_category"]
+            self.assertGreaterEqual(len(moved_to_category), 1)
+
+            undo_result = undo_last_tidy(allowed_roots=[self.downloads])
+            self.assertTrue(undo_result["ok"])
+            return undo_result
+
+        self._run_patched(run)
 
 
 if __name__ == "__main__":

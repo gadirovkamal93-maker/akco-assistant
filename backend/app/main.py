@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+import httpx
 from app.core.agent import AgentSession
 from app.core.permissions import PermissionRequest
 from app.core.persona import (
@@ -58,19 +59,34 @@ def _profile_payload(profile: UserProfile) -> dict:
     }
 
 
-def _presets_payload() -> dict:
+async def _presets_payload() -> dict:
+    ollama_url = os.getenv("AKCO_OLLAMA_URL", "http://localhost:11434")
+    ollama_available = await _detect_ollama(ollama_url)
+    ollama_models = await _list_ollama_models(ollama_url) if ollama_available else []
+
+    openai_base_url = os.getenv("AKCO_OPENAI_BASE_URL", "https://api.openai.com/v1")
+
+    vendors = []
+    for v in ModelVendor:
+        vendor_entry: dict = {
+            "id": v.value,
+            "label": VENDOR_LABELS.get(v, v.value),
+            "default_model": DEFAULT_MODELS[v],
+            "needs_key": v != ModelVendor.OLLAMA,
+        }
+        if v == ModelVendor.OLLAMA:
+            vendor_entry["base_url"] = ollama_url
+            vendor_entry["available"] = ollama_available
+            if ollama_models:
+                vendor_entry["models"] = ollama_models
+        elif v == ModelVendor.OPENAI:
+            vendor_entry["base_url"] = openai_base_url
+        vendors.append(vendor_entry)
+
     return {
         "personalities": [p.model_dump(mode="json") for p in PERSONALITY_PRESETS.values()],
         "voices": [v.model_dump(mode="json") for v in VOICE_PRESETS.values()],
-        "vendors": [
-            {
-                "id": v.value,
-                "label": VENDOR_LABELS.get(v, v.value),
-                "default_model": DEFAULT_MODELS[v],
-                "needs_key": v != ModelVendor.OLLAMA,
-            }
-            for v in ModelVendor
-        ],
+        "vendors": vendors,
         "honorifics": [{"id": h.value, "label": h.value} for h in Honorific],
     }
 
@@ -86,6 +102,31 @@ def _vendor_env(vendor: ModelVendor) -> tuple[str, str, str]:
     else:
         base_url = ""
     return api_key, model, base_url
+
+
+OLLAMA_TAGS_PATH = "/api/tags"
+
+
+async def _detect_ollama(base_url: str = "http://localhost:11434", timeout: float = 1.0) -> bool:
+    """Асинхронно проверяет, доступен ли локальный Ollama сервер (таймаут 1 сек)."""
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.get(f"{base_url.rstrip('/')}{OLLAMA_TAGS_PATH}")
+            return resp.status_code == 200
+    except Exception:
+        return False
+
+
+async def _list_ollama_models(base_url: str = "http://localhost:11434") -> list[str]:
+    """Асинхронно возвращает список установленных моделей Ollama."""
+    try:
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            resp = await client.get(f"{base_url.rstrip('/')}{OLLAMA_TAGS_PATH}")
+            resp.raise_for_status()
+            data = resp.json()
+            return [m.get("name", "") for m in data.get("models", []) if m.get("name")]
+    except Exception:
+        return []
 
 
 def _build_provider(
@@ -126,7 +167,7 @@ def _build_session(
     return session
 
 
-def _info_payload(
+async def _info_payload(
     event_type: str,
     vendor: ModelVendor,
     model: str,
@@ -146,7 +187,7 @@ def _info_payload(
         "model": active_model,
         "llm_ready": session is not None,
         "llm_error": llm_error,
-        "presets": _presets_payload(),
+        "presets": await _presets_payload(),
     }
 
 
@@ -157,7 +198,7 @@ async def health() -> dict:
 
 @app.get("/presets")
 async def get_presets() -> dict:
-    return _presets_payload()
+    return await _presets_payload()
 
 
 @app.get("/skills")
@@ -170,6 +211,17 @@ async def agent_socket(websocket: WebSocket) -> None:
     await websocket.accept()
 
     vendor_name = os.getenv("AKCO_VENDOR", "openai")
+    api_key = os.getenv("AKCO_API_KEY", "")
+
+    # Авто-подключение Ollama: если нет API-ключа и провайдер не задан явно,
+    # проверяем локальный Ollama (асинхронно, таймаут 1 сек).
+    ollama_models: list[str] = []
+    if not api_key and vendor_name == "openai":
+        ollama_url = os.getenv("AKCO_OLLAMA_URL", "http://localhost:11434")
+        if await _detect_ollama(ollama_url):
+            vendor_name = "ollama"
+            ollama_models = await _list_ollama_models(ollama_url)
+
     try:
         vendor = ModelVendor(vendor_name)
     except ValueError:
@@ -177,6 +229,11 @@ async def agent_socket(websocket: WebSocket) -> None:
         vendor = ModelVendor.OPENAI
 
     env_key, model, base_url = _vendor_env(vendor)
+
+    # Если Ollama и нет явно заданной модели — берём первую доступную.
+    if vendor == ModelVendor.OLLAMA and ollama_models and not model:
+        model = ollama_models[0]
+
     api_key = env_key
     keys: dict[str, str] = {vendor.value: env_key} if env_key else {}
     profile = default_profile.model_copy()
@@ -187,7 +244,9 @@ async def agent_socket(websocket: WebSocket) -> None:
         else "API-ключ не задан для выбранного провайдера. Укажите его в настройках."
     )
 
-    await websocket.send_json(_info_payload("ready", vendor, model, session, profile, llm_error))
+    await websocket.send_json(
+        await _info_payload("ready", vendor, model, session, profile, llm_error)
+    )
 
     pending_permissions: dict[str, asyncio.Future[bool]] = {}
     tasks: set[asyncio.Task] = set()
@@ -259,7 +318,7 @@ async def agent_socket(websocket: WebSocket) -> None:
                     else "API-ключ не задан для выбранного провайдера. Укажите его в настройках."
                 )
                 await websocket.send_json(
-                    _info_payload("configured", vendor, model, session, profile, llm_error)
+                    await _info_payload("configured", vendor, model, session, profile, llm_error)
                 )
                 continue
 

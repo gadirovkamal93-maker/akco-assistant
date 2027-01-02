@@ -51,6 +51,7 @@ interface SavedUiSettings {
   speech?: boolean;
   soundMuted?: boolean;
   density?: 'orb' | 'deck' | 'showcase';
+  baseUrl?: string;
 }
 
 const SETTINGS_STORAGE_KEY = 'akco.ui-settings.v1';
@@ -387,11 +388,16 @@ const TEMPLATE = `
         </label>
         <label class="field">
           <span class="field__label">Модель</span>
-          <input class="field__control" data-set-model type="text" autocomplete="off" spellcheck="false" placeholder="Модель по умолчанию" />
+          <select class="field__control" data-set-model></select>
+          <datalist id="ollama-models"></datalist>
         </label>
         <label class="field">
           <span class="field__label">API-ключ <em>не сохраняется на диск</em></span>
           <input class="field__control" data-set-key type="password" autocomplete="off" spellcheck="false" placeholder="Введите API-ключ" />
+        </label>
+        <label class="field">
+          <span class="field__label">Базовый URL (OpenAI-совместимый, например OpenRouter / LM Studio / DeepSeek / Nemotron)</span>
+          <input class="field__control" data-set-base-url type="url" autocomplete="off" spellcheck="false" placeholder="https://api.openai.com/v1" />
         </label>
         <p class="field__hint" data-key-hint></p>
       </fieldset>
@@ -529,8 +535,9 @@ export class App {
   private readonly settingsNoticeEl: HTMLElement;
   private readonly settingsStatusEl: HTMLElement;
   private readonly setProviderEl: HTMLSelectElement;
-  private readonly setModelEl: HTMLInputElement;
+  private readonly setModelEl: HTMLSelectElement;
   private readonly setKeyEl: HTMLInputElement;
+  private readonly setBaseUrlEl: HTMLInputElement;
   private readonly setHonorificEl: HTMLSelectElement;
   private readonly setPersonalityEl: HTMLSelectElement;
   private readonly setVoiceEl: HTMLSelectElement;
@@ -660,8 +667,9 @@ export class App {
     this.settingsNoticeEl = q<HTMLElement>(root, '[data-settings-notice]');
     this.settingsStatusEl = q<HTMLElement>(root, '[data-settings-status]');
     this.setProviderEl = q<HTMLSelectElement>(root, '[data-set-provider]');
-    this.setModelEl = q<HTMLInputElement>(root, '[data-set-model]');
+    this.setModelEl = q<HTMLSelectElement>(root, '[data-set-model]');
     this.setKeyEl = q<HTMLInputElement>(root, '[data-set-key]');
+    this.setBaseUrlEl = q<HTMLInputElement>(root, '[data-set-base-url]');
     this.setHonorificEl = q<HTMLSelectElement>(root, '[data-set-honorific]');
     this.setPersonalityEl = q<HTMLSelectElement>(root, '[data-set-personality]');
     this.setVoiceEl = q<HTMLSelectElement>(root, '[data-set-voice]');
@@ -1374,6 +1382,7 @@ export class App {
     const voice = this.setVoiceEl.value;
     const speech = this.setSpeechEl.checked;
     const apiKey = this.setKeyEl.value.trim();
+    const baseUrl = this.setBaseUrlEl.value.trim();
 
     this.speaker.setEnabled(speech);
     this.speaker.setVoiceHint(this.presets?.voices.find((v) => v.id === voice));
@@ -1386,6 +1395,7 @@ export class App {
       ...(honorific ? { honorific } : {}),
       ...(personality ? { personality } : {}),
       ...(voice ? { voice } : {}),
+      ...(baseUrl ? { baseUrl } : {}),
       speech,
       soundMuted: this.soundMuted,
       density: this.density,
@@ -1418,6 +1428,7 @@ export class App {
         vendor,
         ...(model ? { model } : {}),
         ...(apiKey ? { api_key: apiKey } : {}),
+        ...(baseUrl ? { base_url: baseUrl } : {}),
       }) || sent;
 
     if (!sent) {
@@ -1478,13 +1489,35 @@ export class App {
     const voices = presets ? presets.voices.map((v) => ({ value: v.id, label: v.label })) : [];
 
     this.fillSelect(this.setProviderEl, vendors, provider || undefined, 'Нет данных о ядре');
-    this.setModelEl.value = model;
+
+    // Модели: если у провайдера есть список моделей (Ollama), показываем их в выпадающем списке.
+    const vendorPreset = presets?.vendors.find((v) => v.id === provider);
+    const availableModels = vendorPreset?.models
+      ? vendorPreset.models.map((m: string) => ({ value: m, label: m }))
+      : [];
+    if (availableModels.length > 0) {
+      this.fillSelect(this.setModelEl, availableModels, model || undefined, 'Выберите модель');
+    } else {
+      this.setModelEl.innerHTML = '';
+      const option = document.createElement('option');
+      option.value = model || '';
+      option.textContent = model || 'Введите модель';
+      option.selected = true;
+      this.setModelEl.append(option);
+    }
+
     this.fillSelect(this.setHonorificEl, honorifics, honorific || undefined, '—');
     this.fillSelect(this.setPersonalityEl, personalities, personality || undefined, '—');
     this.fillSelect(this.setVoiceEl, voices, voice || undefined, '—');
     this.setSpeechEl.checked = this.speechEnabled;
     this.setSoundEl.checked = this.soundMuted;
     this.setDensityEl.value = this.density;
+
+    // Базовый URL для OpenAI-совместимых провайдеров
+    const baseUrl = vendorPreset?.base_url ?? this.saved.baseUrl ?? '';
+    this.setBaseUrlEl.value = baseUrl;
+    this.setBaseUrlEl.placeholder = vendorPreset?.base_url ?? 'https://api.openai.com/v1';
+
     this.settingsDirty = false;
     this.updateKeyFieldState();
     this.updateSpeechHint();
@@ -1503,10 +1536,16 @@ export class App {
         ? 'Ключ уже задан в этой сессии'
         : 'Введите API-ключ'
       : 'Для Ollama ключ не нужен';
-    this.setModelEl.placeholder = vendor?.default_model ?? 'Модель по умолчанию';
     this.keyHintEl.textContent = needsKey
       ? 'Ключ хранится только в памяти вкладки и передаётся локальному ядру (127.0.0.1). После перезапуска его нужно ввести снова.'
       : 'Ollama работает локально и не требует ключа. Убедитесь, что Ollama запущена и модель загружена.';
+
+    // Поле Base URL актуально для OpenAI-совместимых провайдеров (не Ollama)
+    const showBaseUrl = vendorId !== 'ollama';
+    this.setBaseUrlEl.closest('.field')?.classList.toggle('hidden', !showBaseUrl);
+    if (!showBaseUrl) {
+      this.setBaseUrlEl.value = '';
+    }
   }
 
   private updateSpeechHint(): void {

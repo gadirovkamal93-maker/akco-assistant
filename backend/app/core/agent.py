@@ -9,6 +9,7 @@ from app.core.security import validate_tool_arguments
 from app.llm.base import ChatMessage, LLMError, LLMProvider
 from app.memory.store import LocalMemoryStore
 from app.tools.desktop import gui_click, gui_type, open_app, open_url
+from app.skills.tidy_downloads import apply_tidy_downloads, plan_tidy_downloads, undo_last_tidy
 from app.tools.system import (
     TOOL_REGISTRY,
     analyze_storage,
@@ -106,6 +107,14 @@ class AgentSession:
             return gui_click(x=args["x"], y=args["y"])
         if name == "gui_type":
             return gui_type(text=args["text"])
+        if name == "plan_tidy_downloads":
+            return plan_tidy_downloads(allowed_roots=self.allowed_roots)
+        if name == "apply_tidy_downloads":
+            return apply_tidy_downloads(
+                plan=args.get("plan", []), allowed_roots=self.allowed_roots
+            )
+        if name == "undo_last_tidy":
+            return undo_last_tidy(allowed_roots=self.allowed_roots)
         return {"ok": False, "error": f"Unknown tool: {name}"}
 
     async def run_turn(

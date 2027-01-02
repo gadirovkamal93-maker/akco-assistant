@@ -225,9 +225,59 @@ def preview_tool(name: str, args: dict, allowed_roots: list[Path] | None = None)
             )
         if name == "move_to_trash":
             return preview_move_to_trash(Path(args["target"]), allowed_roots=allowed_roots)
+        if name == "apply_tidy_downloads":
+            return preview_apply_tidy_downloads(args.get("plan", []), allowed_roots=allowed_roots)
     except (KeyError, TypeError, OSError) as exc:
         return {"ok": False, "error": f"Could not build preview: {exc}"}
     return None
+
+
+def preview_apply_tidy_downloads(plan: list[dict], allowed_roots: list[Path] | None = None) -> dict:
+    """SAFE preview: validates the tidy plan without executing it."""
+    roots = allowed_roots if allowed_roots is not None else DEFAULT_ALLOWED_ROOTS
+    downloads = Path.home() / "Downloads"
+
+    if not is_safe_path(downloads, roots):
+        return {"ok": False, "error": f"Access denied outside allowed directories: {downloads}"}
+
+    validated: list[dict] = []
+    errors: list[dict] = []
+
+    for step in plan:
+        file_path = Path(step.get("path", ""))
+        action = step.get("action", "")
+        category = step.get("category", "Прочее")
+
+        if not file_path.exists():
+            errors.append({"file": step.get("file", "unknown"), "error": "File not found"})
+            continue
+
+        if not is_safe_path(file_path, roots):
+            errors.append({"file": step.get("file", "unknown"), "error": "Access denied"})
+            continue
+
+        validated.append(
+            {
+                "file": step.get("file", file_path.name),
+                "path": str(file_path),
+                "action": action,
+                "category": category,
+                "size": file_path.stat().st_size if file_path.is_file() else 0,
+            }
+        )
+
+    trashable = sum(1 for v in validated if v["action"] == "move_to_trash")
+    categorized = len(validated) - trashable
+
+    return {
+        "ok": True,
+        "plan": validated,
+        "errors": errors,
+        "summary": (
+            f"Будет перемещено {len(validated)} файлов: "
+            f"{trashable} в Корзину, {categorized} по категориям. Ошибок: {len(errors)}."
+        ),
+    }
 
 
 def _move_into_folder(target: Path, dest_dir: Path) -> dict:
@@ -348,5 +398,17 @@ TOOL_REGISTRY: dict[str, dict] = {
     "gui_type": {
         "risk": RiskLevel.CONFIRM,
         "description": "Type text into the currently focused window.",
+    },
+    "plan_tidy_downloads": {
+        "risk": RiskLevel.SAFE,
+        "description": "Сканирует папку Загрузки и предлагает план раскладки файлов по категориям. Ничего не перемещает.",
+    },
+    "apply_tidy_downloads": {
+        "risk": RiskLevel.CONFIRM,
+        "description": "Выполняет утверждённый план разбора Загрузок: перемещает файлы в Корзину или категориальные папки, сохраняет манифест для отката.",
+    },
+    "undo_last_tidy": {
+        "risk": RiskLevel.CONFIRM,
+        "description": "Откатывает последнее разбора Загрузок по сохранённому манифесту.",
     },
 }

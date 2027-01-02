@@ -28,6 +28,10 @@ export interface VendorOption {
   label: string;
   default_model: string;
   needs_key: boolean;
+  /** Список доступных моделей (для Ollama при авто-детекции). */
+  models?: string[];
+  /** Базовый URL для OpenAI-совместимых провайдеров. */
+  base_url?: string;
 }
 
 export interface HonorificOption {

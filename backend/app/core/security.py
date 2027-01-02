@@ -70,6 +70,19 @@ class GuiTypeArgs(BaseModel):
     text: str = Field(min_length=1, max_length=500)
 
 
+class PlanTidyArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ApplyTidyArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plan: list = Field(default_factory=list)
+
+
+class UndoTidyArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
 TOOL_ARG_SCHEMAS: dict[str, type[BaseModel]] = {
     "search_local_files": SearchFilesArgs,
     "read_local_file": ReadFileArgs,
@@ -83,6 +96,9 @@ TOOL_ARG_SCHEMAS: dict[str, type[BaseModel]] = {
     "open_app": OpenAppArgs,
     "gui_click": GuiClickArgs,
     "gui_type": GuiTypeArgs,
+    "plan_tidy_downloads": PlanTidyArgs,
+    "apply_tidy_downloads": ApplyTidyArgs,
+    "undo_last_tidy": UndoTidyArgs,
 }
 
 
