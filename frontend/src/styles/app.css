@@ -2659,9 +2659,11 @@ select.field__control option {
   left: 50% !important;
   right: auto !important;
   bottom: auto !important;
+  z-index: 60 !important;
   width: min(540px, calc(100vw - 32px)) !important;
   max-height: min(82vh, 740px) !important;
-  transform: translate(-50%, -48%) scale(0.98) !important;
+  transform: translate(-50%, -50%) scale(1) !important;
+  animation: none !important;
   border-radius: 26px !important;
   background: linear-gradient(180deg, rgba(20, 22, 29, 0.94), rgba(12, 13, 18, 0.96)) !important;
   backdrop-filter: blur(44px) saturate(140%) !important;
@@ -2671,13 +2673,10 @@ select.field__control option {
     0 32px 90px rgba(0, 0, 0, 0.78),
     inset 0 1px 0 rgba(255, 255, 255, 0.2) !important;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif !important;
-  opacity: 0;
-  transition: opacity 0.26s ease, transform 0.32s cubic-bezier(0.16, 1, 0.3, 1) !important;
 }
 
-.settings:not([hidden]) {
-  opacity: 1;
-  transform: translate(-50%, -50%) scale(1) !important;
+.settings[hidden] {
+  display: none !important;
 }
 
 .settings__head {

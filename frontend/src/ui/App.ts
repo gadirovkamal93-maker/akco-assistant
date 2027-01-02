@@ -1534,6 +1534,12 @@ export class App {
     this.setSpeechEl.checked = this.speechEnabled;
     this.setSoundEl.checked = this.soundMuted;
     this.setDensityEl.value = this.density;
+    this.root.querySelectorAll<HTMLElement>('[data-seg-honorific] .seg-control__btn').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.segVal === (this.setHonorificEl.value || 'Mister'));
+    });
+    this.root.querySelectorAll<HTMLElement>('[data-seg-density] .seg-control__btn').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.segVal === this.density);
+    });
     this.settingsDirty = false;
     this.updateKeyFieldState();
     this.updateSpeechHint();
