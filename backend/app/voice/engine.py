@@ -18,6 +18,8 @@ class VoiceEmotion(str, Enum):
 class TTSEngineKind(str, Enum):
     MACOS_SYSTEM = "macos_system"    # v0.1 macOS: free offline `say`
     WINDOWS_SAPI = "windows_sapi"    # v0.1 Windows: built-in System.Speech (SAPI)
+    EDGE_NEURAL = "edge_neural"      # free Microsoft Neural RU voices (DmitryNeural / SvetlanaNeural)
+    SILERO_RU = "silero_ru"          # offline Russian neural TTS (aidar, eugene, baya, kseniya, xenia)
     CHATTERBOX = "chatterbox"        # v0.2 open-source local
     EMOVOICE = "emovoice"            # v0.2 open-source emotional
     ELEVENLABS = "elevenlabs"        # commercial benchmark
@@ -48,12 +50,38 @@ def speak_macos(text: str, voice_id: VoiceArchetypeId, language: str = "ru") -> 
     return True
 
 
+def synthesize_edge_ru(text: str, voice_id: VoiceArchetypeId, out_mp3: str | Path) -> bool:
+    """Optional cross-platform neural Russian TTS via `edge-tts` CLI/package (no Windows RU pack needed)."""
+    if not text.strip():
+        return False
+    preset = VOICE_PRESETS[voice_id]
+    target = Path(out_mp3)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        proc = subprocess.run(
+            [
+                sys.executable, "-m", "edge_tts",
+                "--voice", preset.edge_voice_ru,
+                "--rate", preset.edge_rate,
+                "--pitch", preset.edge_pitch,
+                "--text", text,
+                "--write-media", str(target),
+            ],
+            capture_output=True,
+            timeout=30,
+        )
+        return proc.returncode == 0 and target.exists() and target.stat().st_size > 500
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 # Windows System.Speech (SAPI) script. Text is passed through a UTF-8 file so
 # Cyrillic and other non-ASCII text survives PowerShell 5.1 quoting rules.
 _SAPI_SCRIPT = r"""param(
     [Parameter(Mandatory=$true)][string]$TextFile,
     [string]$WavFile = '',
     [string]$Culture = 'en-US',
+    [string]$PreferredVoice = '',
     [int]$Rate = 0
 )
 $ErrorActionPreference = 'Stop'
@@ -61,7 +89,13 @@ Add-Type -AssemblyName System.Speech
 $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
 try {
     $voices = @($synth.GetInstalledVoices() | ForEach-Object { $_.VoiceInfo })
-    $pick = $voices | Where-Object { $_.Culture.Name -eq $Culture } | Select-Object -First 1
+    $pick = $null
+    if ($PreferredVoice) {
+        $pick = $voices | Where-Object { $_.Culture.Name -like ($Culture.Split('-')[0] + '-*') -and $_.Name -like ('*' + $PreferredVoice + '*') } | Select-Object -First 1
+    }
+    if (-not $pick) {
+        $pick = $voices | Where-Object { $_.Culture.Name -eq $Culture } | Select-Object -First 1
+    }
     if (-not $pick) {
         $prefix = $Culture.Split('-')[0] + '-'
         $pick = $voices | Where-Object { $_.Culture.Name -like ($prefix + '*') } | Select-Object -First 1
@@ -151,6 +185,8 @@ def speak_windows(
         return False  # no SAPI voice for this language is installed on this PC
     rate = _sapi_rate(preset.speech_rate)
 
+    preferred_voice = preset.windows_voice_ru if language.lower().startswith("ru") else ""
+
     if wav_path is not None:
         with tempfile.TemporaryDirectory(prefix="akco_tts_") as tmp:
             tmp_dir = Path(tmp)
@@ -166,7 +202,7 @@ def speak_windows(
                         "powershell", "-NoProfile", "-NonInteractive",
                         "-ExecutionPolicy", "Bypass", "-File", str(script_file),
                         "-TextFile", str(text_file), "-WavFile", str(target),
-                        "-Culture", culture, "-Rate", str(rate),
+                        "-Culture", culture, "-PreferredVoice", preferred_voice, "-Rate", str(rate),
                     ],
                     capture_output=True,
                     timeout=90,
@@ -189,7 +225,8 @@ def speak_windows(
             [
                 "powershell", "-NoProfile", "-NonInteractive",
                 "-ExecutionPolicy", "Bypass", "-File", str(script_file),
-                "-TextFile", str(text_file), "-Culture", culture, "-Rate", str(rate),
+                "-TextFile", str(text_file), "-Culture", culture,
+                "-PreferredVoice", preferred_voice, "-Rate", str(rate),
             ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
