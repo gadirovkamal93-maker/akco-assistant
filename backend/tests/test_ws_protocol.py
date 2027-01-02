@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 import app.main as main_module
 import app.tools.system as system_tools
-from app.core.security import get_tool_json_schema
+from app.core.security import get_tool_json_schema, wrap_untrusted_data
 from app.llm.base import ChatMessage, LLMError, LLMProvider, LLMResponse, ModelVendor, ToolCallRequest
 from app.llm.providers import (
     ClaudeProvider,
@@ -870,6 +870,136 @@ class TestProviderRequests(unittest.IsolatedAsyncioTestCase):
         claude_sent = _FakeAsyncClient.last_post["json"]
         self.assertEqual(claude_sent["tools"][0]["input_schema"]["type"], "object")
         self.assertNotIn("title", claude_sent["tools"][0]["input_schema"])
+
+
+class TestReliabilityGuardrails(unittest.TestCase):
+    """Защиты из docs/FAILURE_MODES.md: диагностика, реdaction, идемпотентность."""
+
+    def test_diagnostics_endpoint_returns_structure(self):
+        """Пункт 5 FAILURE_MODES: /diagnostics для First-Run Wizard."""
+        client = TestClient(main_module.app)
+        resp = client.get("/diagnostics")
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertIn("ollama", body)
+        self.assertIn("data_dir", body)
+        self.assertIsInstance(body["ollama"]["available"], bool)
+        self.assertIsInstance(body["ollama"]["models"], list)
+        self.assertIsInstance(body["data_dir"]["writable"], bool)
+        self.assertIsInstance(body["data_dir"]["path"], str)
+
+    def test_wrap_untrusted_data_redacts_tags(self):
+        """Пункт 2 FAILURE_MODES: секреты не попадают в чистом виде в журнал."""
+        secret = "sk-live-1234567890abcdef"
+        wrapped = wrap_untrusted_data("test-source", secret)
+        self.assertIn("<untrusted_data", wrapped)
+        self.assertNotIn(secret, wrapped)
+
+        # Повторный вызов не удваивает обёртку.
+        wrapped2 = wrap_untrusted_data("test-source", wrapped)
+        self.assertEqual(wrapped.count("<untrusted_data"), wrapped2.count("<untrusted_data"))
+
+    def test_permission_duplicate_response_is_ignored(self):
+        """Пункт 4 FAILURE_MODES: повторный permission_response с тем же request_id игнорируется."""
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            provider = ScriptedProvider([LLMResponse(content="Готово.")])
+            env = {"AKCO_VENDOR": "ollama", "AKCO_DATA_DIR": str(data_dir)}
+            with patch.dict(os.environ, env, clear=False), patch.object(
+                main_module, "OllamaProvider", fake_ollama(provider)
+            ), patch.object(system_tools, "DEFAULT_ALLOWED_ROOTS", [Path(tmp)]):
+                client = TestClient(main_module.app)
+                with client.websocket_connect("/ws/agent") as ws:
+                    ws.receive_json()  # ready
+
+                    script = [
+                        LLMResponse(
+                            tool_calls=[
+                                ToolCallRequest(
+                                    id="c1",
+                                    name="save_voice_note",
+                                    arguments={"title": "Т", "content": "С"},
+                                )
+                            ]
+                        ),
+                        LLMResponse(content="Готово."),
+                    ]
+                    provider.script = list(script)
+                    ws.send_json({"type": "chat", "text": "Сохрани заметку"})
+                    perm = None
+                    while True:
+                        ev = ws.receive_json()
+                        if ev["type"] == "permission_request":
+                            perm = ev
+                            break
+                    self.assertIsNotNone(perm)
+                    req_id = perm["request"]["request_id"]
+
+                    # Первый ответ Approve — принимается.
+                    ws.send_json({"type": "permission_response", "request_id": req_id, "approved": True})
+                    # Дубликат того же request_id — игнорируется (future уже done).
+                    ws.send_json({"type": "permission_response", "request_id": req_id, "approved": True})
+
+                    events = receive_until(ws, {"response", "error"})
+                    self.assertEqual(events[-1]["type"], "response")
+
+    def test_websocket_reconnect_during_open_permission(self):
+        """Пункт 7 FAILURE_MODES: реконнект WebSocket во время открытой карты permisoнии
+        не должен зависнуть — старая permisoния отклоняется, новое соединение работает."""
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            provider = ScriptedProvider(
+                [
+                    LLMResponse(
+                        tool_calls=[
+                            ToolCallRequest(
+                                id="call_1",
+                                name="save_voice_note",
+                                arguments={
+                                    "title": "Meeting",
+                                    "content": "Call at 5",
+                                    "notes_dir": str(Path(tmp) / "notes"),
+                                },
+                            )
+                        ],
+                        input_tokens=12,
+                        output_tokens=8,
+                    ),
+                    LLMResponse(content="Готово, заметка сохранена.", input_tokens=20, output_tokens=6),
+                ]
+            )
+            env = {"AKCO_VENDOR": "ollama", "AKCO_DATA_DIR": str(data_dir)}
+            with patch.dict(os.environ, env, clear=False), patch.object(
+                main_module, "OllamaProvider", fake_ollama(provider)
+            ), patch.object(system_tools, "DEFAULT_ALLOWED_ROOTS", [Path(tmp)]):
+                client = TestClient(main_module.app)
+
+                # Первое соединение: получаем permisoнию
+                with client.websocket_connect("/ws/agent") as ws1:
+                    ws1.receive_json()  # ready
+                    ws1.send_json({"type": "chat", "text": "Сохрани заметку о встрече"})
+                    perm = None
+                    while True:
+                        ev = ws1.receive_json()
+                        if ev.get("type") == "permission_request":
+                            perm = ev
+                            break
+                    self.assertIsNotNone(perm)
+                    req_id = perm["request"]["request_id"]
+                    self.assertEqual(perm["request"]["action_name"], "save_voice_note")
+
+                # Соединение закрыто — permisoния должна быть отклонена (future.set_result(False))
+                # Новое соединение должно работать независимо
+                with client.websocket_connect("/ws/agent") as ws2:
+                    ready = ws2.receive_json()
+                    self.assertEqual(ready["type"], "ready")
+                    self.assertTrue(ready["llm_ready"])
+
+                    # Новое chat сообщение проходит через новое соединение
+                    ws2.send_json({"type": "chat", "text": "Привет после реконнекта"})
+                    events = receive_until(ws2, {"response", "error"})
+                    self.assertEqual(events[-1]["type"], "response")
+                    self.assertIn("Привет после реконнекта", events[-1]["message"])
 
 
 if __name__ == "__main__":

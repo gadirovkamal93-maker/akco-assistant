@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+import httpx
 from app.core.agent import AgentSession
 from app.core.permissions import PermissionRequest
 from app.core.persona import (
@@ -163,6 +164,74 @@ async def get_presets() -> dict:
 @app.get("/skills")
 async def get_skills() -> dict:
     return {"skills": [s.model_dump() for s in DEFAULT_SKILLS]}
+
+
+@app.get("/diagnostics")
+async def diagnostics() -> dict:
+    """First-Run Wizard diagnostics: Ollama availability, model presence, data dir writability."""
+    results: dict = {
+        "ollama": {"available": False, "detail": "", "models": [], "model_available": False},
+        "data_dir": {"writable": False, "path": "", "detail": ""},
+    }
+
+    vendor_name = os.getenv("AKCO_VENDOR", "ollama")
+    try:
+        vendor = ModelVendor(vendor_name)
+    except ValueError:
+        vendor = ModelVendor.OLLAMA
+
+    model = os.getenv("AKCO_MODEL", "") or DEFAULT_MODELS.get(vendor, "llama3.2")
+
+    # --- Ollama availability -----------------------------------------------
+    if vendor == ModelVendor.OLLAMA:
+        base_url = os.getenv("AKCO_OLLAMA_URL", "http://localhost:11434")
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                resp = await client.get(f"{base_url.rstrip('/')}/api/tags")
+                resp.raise_for_status()
+                data = resp.json()
+                models = [str(m.get("name", "")) for m in data.get("models", [])]
+                model_available = model in models or any(model in m for m in models)
+                results["ollama"] = {
+                    "available": True,
+                    "detail": f"Ollama отвечает на {base_url}",
+                    "models": models,
+                    "model_available": model_available,
+                    "detail_short": ("Модель «{model}» найдена" if model_available
+                                     else f"Модель «{model}» не найдена. Выполните: ollama pull {model}"),
+                }
+        except Exception as exc:
+            results["ollama"] = {
+                "available": False,
+                "detail": f"Ollama недоступен на {base_url}: {exc}",
+                "models": [],
+                "model_available": False,
+                "detail_short": "Запустите Ollama (https://ollama.com) и загрузите модель.",
+            }
+    else:
+        results["ollama"] = {
+            "available": True,
+            "detail": "Провайдер не Ollama — локальная проверка пропущена.",
+            "models": [],
+            "model_available": True,
+            "detail_short": "Используется облачный провайдер.",
+        }
+
+    # --- Data directory writability ----------------------------------------
+    data_dir = Path(os.getenv("AKCO_DATA_DIR", str(Path.home() / ".akco")))
+    results["data_dir"]["path"] = str(data_dir)
+    try:
+        data_dir.mkdir(parents=True, exist_ok=True)
+        test_file = data_dir / ".akco_write_test"
+        test_file.write_text("ok", encoding="utf-8")
+        test_file.unlink()
+        results["data_dir"]["writable"] = True
+        results["data_dir"]["detail"] = "Папка данных доступна для записи"
+    except Exception as exc:
+        results["data_dir"]["writable"] = False
+        results["data_dir"]["detail"] = f"Не удалось записать в папку данных: {exc}"
+
+    return results
 
 
 @app.websocket("/ws/agent")
