@@ -173,9 +173,9 @@ const PRESETS: Record<AgentState, Preset> = {
     bgGlow: 0.78,
     stars: 0.66,
     bloom: 0.36,
-    coreColor: '#dcdfe5',
-    contourColor: '#dfe8f5',
-    bgTint: '#2b3b55',
+    coreColor: '#8fb6f5',
+    contourColor: '#cfe2ff',
+    bgTint: '#1f3354',
   }),
 
   working: preset({
@@ -546,9 +546,12 @@ export class AkcoScene {
   private readonly colorCur: { core: THREE.Color; contour: THREE.Color; bgTint: THREE.Color };
   private reducedMotion = false;
 
-  // Pointer
+  // Pointer & tactile micro-feel
   private readonly pointerTarget = new THREE.Vector2(0, 0);
   private readonly pointer = new THREE.Vector2(0, 0);
+  private pointerHoverTarget = 0;
+  private hoverLevel = 0;
+  private tapAge = 10;
   private listenAngle = 0.36;
 
   // Follow values (already smoothed)
@@ -573,10 +576,17 @@ export class AkcoScene {
   private responseAge = 0;
   private errorAge = 10;
 
-  // Blink
+  // Blink & micro-saccades
   private blinkClock = 0;
   private blinkT = 0;
   private nextBlink = 2.4;
+  private doubleBlinkQueued = false;
+  private saccadeClock = 0;
+  private nextSaccade = 2.2;
+  private saccadeTargetX = 0;
+  private saccadeTargetY = 0;
+  private saccadeX = 0;
+  private saccadeY = 0;
 
   // Audio level (synthetic demo or pushed by a future voice module)
   private audioExternal = 0;
@@ -744,8 +754,10 @@ export class AkcoScene {
 
     // ── Events ──────────────────────────────────────────────────────────────
     window.addEventListener('pointermove', this.onPointerMove, { passive: true });
+    window.addEventListener('pointerdown', this.onPointerDown, { passive: true });
     window.addEventListener('pointerup', this.onPointerUp, { passive: true });
     window.addEventListener('blur', this.onBlur);
+    document.addEventListener('pointerleave', this.onBlur);
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);
@@ -772,6 +784,7 @@ export class AkcoScene {
     this.stateTime = 0;
     this.blinkClock = 0;
     this.blinkT = 0;
+    this.doubleBlinkQueued = false;
     this.nextBlink = 1.6 + Math.random() * 3.2;
 
     if (prev === 'sleep' && next !== 'sleep') {
@@ -811,15 +824,30 @@ export class AkcoScene {
   private onPointerMove = (e: PointerEvent): void => {
     const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
     const ny = -((e.clientY / Math.max(1, window.innerHeight)) * 2 - 1);
-    this.pointerTarget.set(clamp(nx, -1, 1), clamp(ny, -1, 1));
+    const cx = clamp(nx, -1, 1);
+    const cy = clamp(ny, -1, 1);
+    this.pointerTarget.set(cx, cy);
+    this.pointerHoverTarget = Math.hypot(cx, cy) < 0.42 ? 1 : 0;
+  };
+
+  private onPointerDown = (e: PointerEvent): void => {
+    const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
+    const ny = -((e.clientY / Math.max(1, window.innerHeight)) * 2 - 1);
+    if (Math.hypot(nx, ny) < 0.45) {
+      this.tapAge = 0;
+    }
   };
 
   private onPointerUp = (e: PointerEvent): void => {
-    if (e.pointerType === 'touch') this.pointerTarget.set(0, 0);
+    if (e.pointerType === 'touch') {
+      this.pointerTarget.set(0, 0);
+      this.pointerHoverTarget = 0;
+    }
   };
 
   private onBlur = (): void => {
     this.pointerTarget.set(0, 0);
+    this.pointerHoverTarget = 0;
   };
 
   // ── Sizing ────────────────────────────────────────────────────────────────
@@ -959,11 +987,13 @@ export class AkcoScene {
     this.time += dt;
     this.stateTime += dt;
 
-    // Pointer smoothing ──────────────────────────────────────────────────────
+    // Pointer & tactile smoothing ────────────────────────────────────────────
     const px = damp(this.pointer.x, this.pointerTarget.x, 4.8, dt);
     const py = damp(this.pointer.y, this.pointerTarget.y, 4.8, dt);
     this.pointer.set(px, py);
     const pLen = Math.hypot(px, py);
+    this.hoverLevel = damp(this.hoverLevel, this.state === 'sleep' ? 0 : this.pointerHoverTarget, 7.5, dt);
+    this.tapAge = Math.min(10, this.tapAge + dt);
 
     // Audio envelope ─────────────────────────────────────────────────────────
     let audioRaw = 0;
@@ -986,7 +1016,7 @@ export class AkcoScene {
     // Impulses ───────────────────────────────────────────────────────────────
     if (this.wakeActive) {
       this.wakeAge += dt;
-      this.wakeProgress = clamp(this.wakeAge / (this.reducedMotion ? 0.55 : 0.95));
+      this.wakeProgress = clamp(this.wakeAge / (this.reducedMotion ? 0.52 : 0.86));
       if (this.wakeProgress >= 1) this.wakeActive = false;
     }
     if (this.responseActive) {
@@ -1014,7 +1044,8 @@ export class AkcoScene {
       sweepHead = p * (TAU + 1.05);
     }
 
-    // Smooth numeric targets ─────────────────────────────────────────────────
+    // Smooth numeric targets (snappier on listening, calmer into sleep) ──────
+    const paceMul = this.state === 'listening' ? 1.35 : this.state === 'sleep' ? 0.65 : 1.0;
     for (const key of NUMERIC_KEYS) {
       let lambda = 4.4;
       if (
@@ -1035,7 +1066,7 @@ export class AkcoScene {
       } else if (key === 'bloom') {
         lambda = 3.0;
       }
-      this.cur[key] = damp(this.cur[key], target[key], lambda, dt);
+      this.cur[key] = damp(this.cur[key], target[key], lambda * paceMul, dt);
     }
 
     const wakeGate = this.wakeActive
@@ -1315,13 +1346,19 @@ export class AkcoScene {
       this.state === 'error' ? Math.sin(this.time * 37) * 0.04 * errorKick * errorFade : 0;
 
     // Apply character transform ──────────────────────────────────────────────
-    const breathScale = 1 + breath + audio * 0.02 + responseKick * 0.028 + thinkWave * 0.012 * motion;
+    const tapSpring =
+      this.tapAge < 0.55
+        ? -Math.sin(this.tapAge * 17.5) * Math.exp(-this.tapAge * 7.2) * 0.042 * motion
+        : 0;
+    const hoverLift = this.hoverLevel * 0.014 * motion;
+    const breathScale =
+      1 + breath + audio * 0.02 + responseKick * 0.028 + thinkWave * 0.012 * motion + tapSpring + hoverLift;
     const stretchX = 1 + (this.state === 'listening' ? audio * 0.018 : 0) + (this.state === 'error' ? errorKick * 0.012 : 0);
     const stretchY = 1 - (this.state === 'listening' ? audio * 0.008 : 0);
     this.character.scale.set(
       cur.baseScale * breathScale * stretchX,
       cur.baseScale * breathScale * stretchY,
-      cur.baseScale * (1 + breath * 0.8 + responseKick * 0.018),
+      cur.baseScale * (1 + breath * 0.8 + responseKick * 0.018 + tapSpring * 0.6),
     );
     this.character.position.set(
       follow.posX + shake * 0.55 + this.stageOffsetX,
@@ -1346,39 +1383,65 @@ export class AkcoScene {
     (this.ao.material as THREE.MeshBasicMaterial).opacity =
       0.92 * (1 - 0.35 * clamp(this.cur.eyeVisibility < 0.5 ? 1 : 0)) * (this.state === 'sleep' ? 0.75 : 1);
 
-    // Eyes ───────────────────────────────────────────────────────────────────
+    // Eyes (organic double-blink + idle micro-saccades + hover curiosity) ────
     let blink = 0;
     if (this.state !== 'sleep' && cur.eyeSmile < 0.5) {
       this.blinkClock += dt;
       if (this.blinkClock > this.nextBlink) {
         this.blinkClock = 0;
-        this.nextBlink = 2.4 + Math.random() * 4.2;
+        if (this.doubleBlinkQueued) {
+          this.doubleBlinkQueued = false;
+          this.nextBlink = 3.0 + Math.random() * 3.8;
+        } else if (Math.random() < 0.2) {
+          this.doubleBlinkQueued = true;
+          this.nextBlink = 0.28;
+        } else {
+          this.nextBlink = 2.6 + Math.random() * 3.6;
+        }
         this.blinkT = 0.0001;
       }
       if (this.blinkT > 0) {
         this.blinkT += dt;
-        const p = this.blinkT / 0.22;
+        const p = this.blinkT / 0.2;
         if (p >= 1) {
           this.blinkT = 0;
         } else {
-          blink = Math.sin(Math.PI * p) * 0.9;
+          blink = Math.sin(Math.PI * p) * 0.92;
         }
       }
     }
 
-    const openWithAudio = clamp(cur.eyeOpen + audio * 0.1, 0, 1.35);
+    if (this.state === 'idle' && pLen < 0.12 && !this.reducedMotion) {
+      this.saccadeClock += dt;
+      if (this.saccadeClock > this.nextSaccade) {
+        this.saccadeClock = 0;
+        this.nextSaccade = 1.8 + Math.random() * 2.8;
+        this.saccadeTargetX = (Math.random() - 0.5) * 0.26;
+        this.saccadeTargetY = (Math.random() - 0.5) * 0.18;
+      }
+    } else {
+      this.saccadeTargetX = 0;
+      this.saccadeTargetY = 0;
+    }
+    this.saccadeX = damp(this.saccadeX, this.saccadeTargetX, 7, dt);
+    this.saccadeY = damp(this.saccadeY, this.saccadeTargetY, 7, dt);
+
+    const hoverOpenBoost = this.state === 'idle' ? this.hoverLevel * 0.11 : 0;
+    const openWithAudio = clamp(cur.eyeOpen + audio * 0.1 + hoverOpenBoost, 0, 1.35);
     const eyeOpen = Math.max(0, openWithAudio * (1 - blink));
+    const finalGazeX = clamp(follow.gazeX + this.saccadeX, -1, 1);
+    const finalGazeY = clamp(follow.gazeY + this.saccadeY, -1, 1);
     this.eyes.group.position.set(
-      coreX + follow.gazeX * 0.03,
-      coreY + follow.gazeY * 0.022,
+      coreX + finalGazeX * 0.03,
+      coreY + finalGazeY * 0.022,
       CORE_Z + coreThickness + 0.055,
     );
     this.eyes.update(dt, {
       open: eyeOpen,
       smile: cur.eyeSmile,
       worry: cur.eyeWorry,
-      lookX: follow.gazeX,
-      lookY: follow.gazeY,
+      lookX: finalGazeX,
+      lookY: finalGazeY,
       visibility: cur.eyeVisibility,
     });
   }
