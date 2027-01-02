@@ -258,18 +258,26 @@ const TEMPLATE = `
         <i class="conn-pill__dot" aria-hidden="true"></i>
         <span data-conn-label>Демо-режим</span>
       </button>
-      <button class="glass-icon glass-icon--trace" type="button" data-trace-toggle aria-label="Трасса действий и реплей" aria-expanded="false" title="Трасса действий">
+      <button class="glass-pill glass-pill--wake" type="button" data-wake-btn aria-label="Резкое включение Аксо" title="Мгновенно включить и слушать">
+        <span class="glass-pill__dot" aria-hidden="true"></span>
+        <span>Включить</span>
+      </button>
+      <button class="glass-pill" type="button" data-sleep-toggle aria-label="Режим спокойствия (глубокий сон)" title="Спокойствие / Глубокий сон">
+        ${ICONS.moon}
+        <span data-sleep-label>Спокойствие</span>
+      </button>
+      <button class="glass-pill glass-icon--trace" type="button" data-trace-toggle aria-label="Трасса действий и реплей" aria-expanded="false" title="Трасса действий">
         ${ICONS.trace}
+        <span>Трасса</span>
         <span class="trace-dot" data-trace-dot hidden aria-hidden="true"></span>
       </button>
-      <button class="glass-icon" type="button" data-settings-toggle aria-label="Настройки AKCO" aria-expanded="false" title="Настройки">
-        ${ICONS.gear}
-      </button>
-      <button class="glass-icon" type="button" data-rail-toggle aria-label="Показать состояния" aria-expanded="true" title="Состояния">
+      <button class="glass-pill" type="button" data-rail-toggle aria-label="Показать состояния" aria-expanded="true" title="Состояния">
         ${ICONS.panel}
+        <span>Состояния</span>
       </button>
-      <button class="glass-icon" type="button" data-sleep-toggle aria-label="Погрузить в глубокий сон" title="Глубокий сон">
-        ${ICONS.moon}
+      <button class="glass-pill glass-pill--settings" type="button" data-settings-toggle aria-label="Настройки AKCO" aria-expanded="false" title="Настройки">
+        ${ICONS.gear}
+        <span>Настройки</span>
       </button>
     </div>
   </header>
@@ -397,10 +405,14 @@ const TEMPLATE = `
       </fieldset>
       <fieldset class="settings__group">
         <legend>Личность и голос</legend>
-        <label class="field">
+        <div class="field">
           <span class="field__label">Обращение</span>
-          <select class="field__control" data-set-honorific></select>
-        </label>
+          <div class="seg-control" role="group" aria-label="Обращение" data-seg-honorific>
+            <button class="seg-control__btn is-active" type="button" data-seg-val="Mister">Мистер</button>
+            <button class="seg-control__btn" type="button" data-seg-val="Missis">Миссис</button>
+          </div>
+          <select class="field__control sr-only" data-set-honorific tabindex="-1" aria-hidden="true"></select>
+        </div>
         <label class="field">
           <span class="field__label">Характер</span>
           <select class="field__control" data-set-personality></select>
@@ -422,14 +434,19 @@ const TEMPLATE = `
           <span class="switch__track" aria-hidden="true"><i></i></span>
           <span class="switch__text">Звук включён<small data-sound-hint>Микрозвуки на действия и решения</small></span>
         </label>
-        <label class="field">
+        <div class="field">
           <span class="field__label">Плотность интерфейса</span>
-          <select class="field__control" data-set-density>
+          <div class="seg-control" role="group" aria-label="Плотность интерфейса" data-seg-density>
+            <button class="seg-control__btn is-active" type="button" data-seg-val="orb">Orb</button>
+            <button class="seg-control__btn" type="button" data-seg-val="deck">Deck</button>
+            <button class="seg-control__btn" type="button" data-seg-val="showcase">Showcase</button>
+          </div>
+          <select class="field__control sr-only" data-set-density tabindex="-1" aria-hidden="true">
             <option value="orb">Orb / Pill — компактный оверлей</option>
             <option value="deck">Command Deck — треды, диффы, логи</option>
             <option value="showcase">Showcase — демо без доступа к ОС</option>
           </select>
-        </label>
+        </div>
       </fieldset>
       <p class="settings__status" data-settings-status role="status" aria-live="polite"></p>
     </div>
@@ -700,6 +717,38 @@ export class App {
     this.replyCloseEl.addEventListener('click', this.onReplyClose);
     this.railToggleEl.addEventListener('click', this.onRailToggle);
     this.sleepBtnEl.addEventListener('click', this.onSleepToggle);
+    const wakeBtn = root.querySelector<HTMLButtonElement>('[data-wake-btn]');
+    wakeBtn?.addEventListener('click', () => {
+      this.haptics.fire('wake');
+      this.cancelAllDemoWork();
+      this.go('listening', 'user');
+    });
+
+    const bindSegmented = (attr: string, selectEl: HTMLSelectElement) => {
+      const group = root.querySelector<HTMLElement>(`[${attr}]`);
+      if (!group) return;
+      const sync = () => {
+        const val = selectEl.value;
+        group.querySelectorAll<HTMLButtonElement>('.seg-control__btn').forEach((btn) => {
+          btn.classList.toggle('is-active', btn.dataset.segVal === val);
+        });
+      };
+      group.querySelectorAll<HTMLButtonElement>('.seg-control__btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const val = btn.dataset.segVal;
+          if (!val) return;
+          this.haptics.fire('press');
+          selectEl.value = val;
+          sync();
+          selectEl.dispatchEvent(new Event('change'));
+        });
+      });
+      selectEl.addEventListener('change', sync);
+      sync();
+    };
+    bindSegmented('data-seg-honorific', this.setHonorificEl);
+    bindSegmented('data-seg-density', this.setDensityEl);
+
     this.railBackdropEl.addEventListener('click', () => this.closeRail(true));
     this.connPillEl.addEventListener('click', this.onConnPillClick);
     this.settingsToggleEl.addEventListener('click', this.onSettingsToggle);

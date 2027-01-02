@@ -2565,3 +2565,275 @@ select.field__control option {
     inset 0 1px 0 rgba(255, 255, 255, 0.32),
     inset 0 -1px 6px rgba(0, 0, 0, 0.35);
 }
+
+/* ── Topbar Labeled Glass Pills (Option Б) ──────────────────────────────── */
+.glass-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(18, 20, 26, 0.62);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  color: rgba(242, 240, 236, 0.88);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transition:
+    transform 0.24s cubic-bezier(0.22, 1.35, 0.36, 1),
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease,
+    box-shadow 0.24s ease;
+}
+
+.glass-pill svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.glass-pill:hover {
+  background: rgba(34, 38, 48, 0.78);
+  border-color: rgba(234, 230, 223, 0.36);
+  color: #ffffff;
+}
+
+.glass-pill:active {
+  transform: scale(0.97) translateY(0.5px);
+  filter: brightness(1.07);
+}
+
+.glass-pill.is-active {
+  background: rgba(234, 230, 223, 0.14);
+  border-color: rgba(234, 230, 223, 0.55);
+  color: #fff8ee;
+}
+
+.glass-pill--wake {
+  border-color: rgba(234, 230, 223, 0.28);
+  background: linear-gradient(180deg, rgba(234, 230, 223, 0.16), rgba(234, 230, 223, 0.06));
+  color: #fbf7f0;
+}
+
+.glass-pill--wake:hover {
+  border-color: rgba(255, 248, 236, 0.65);
+  box-shadow: 0 0 18px rgba(234, 230, 223, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.glass-pill__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f3ece1;
+  box-shadow: 0 0 8px rgba(243, 236, 225, 0.85);
+}
+
+@media (max-width: 900px) {
+  .glass-pill span:not(.glass-pill__dot):not(.trace-dot) {
+    display: none;
+  }
+  .glass-pill {
+    padding: 0 11px;
+  }
+}
+
+/* ── Centered Apple-Level Settings Modal (Option А + Dense Matte Glass) ─── */
+.sheet-backdrop {
+  background: rgba(5, 6, 10, 0.62) !important;
+  backdrop-filter: blur(16px) saturate(120%) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(120%) !important;
+}
+
+.settings {
+  position: fixed !important;
+  top: 50% !important;
+  left: 50% !important;
+  right: auto !important;
+  bottom: auto !important;
+  width: min(540px, calc(100vw - 32px)) !important;
+  max-height: min(82vh, 740px) !important;
+  transform: translate(-50%, -48%) scale(0.98) !important;
+  border-radius: 26px !important;
+  background: linear-gradient(180deg, rgba(20, 22, 29, 0.94), rgba(12, 13, 18, 0.96)) !important;
+  backdrop-filter: blur(44px) saturate(140%) !important;
+  -webkit-backdrop-filter: blur(44px) saturate(140%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.13) !important;
+  box-shadow:
+    0 32px 90px rgba(0, 0, 0, 0.78),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2) !important;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif !important;
+  opacity: 0;
+  transition: opacity 0.26s ease, transform 0.32s cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+.settings:not([hidden]) {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1) !important;
+}
+
+.settings__head {
+  padding: 22px 24px 16px !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+}
+
+.settings__eyebrow {
+  font-size: 11px !important;
+  letter-spacing: 0.04em !important;
+  color: rgba(234, 230, 223, 0.5) !important;
+  font-weight: 500 !important;
+}
+
+.settings__title {
+  font-size: 20px !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.02em !important;
+  color: #f7f5f0 !important;
+  margin-top: 2px !important;
+}
+
+.settings__body {
+  padding: 18px 24px !important;
+  gap: 16px !important;
+}
+
+.settings__group {
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  background: rgba(255, 255, 255, 0.028) !important;
+  border-radius: 18px !important;
+  padding: 16px 16px 14px !important;
+  margin: 0 !important;
+  display: grid !important;
+  gap: 13px !important;
+}
+
+.settings__group > legend {
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.01em !important;
+  color: rgba(242, 240, 236, 0.72) !important;
+  padding: 0 6px !important;
+}
+
+.settings .field__label {
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  color: rgba(242, 240, 236, 0.82) !important;
+  margin-bottom: 6px !important;
+}
+
+.settings .field__control {
+  width: 100%;
+  height: 40px !important;
+  padding: 0 13px !important;
+  border-radius: 12px !important;
+  background: rgba(255, 255, 255, 0.05) !important;
+  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+  color: #f7f5f0 !important;
+  font-size: 13.5px !important;
+  font-family: inherit !important;
+  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease !important;
+}
+
+.settings .field__control:hover {
+  background: rgba(255, 255, 255, 0.075) !important;
+  border-color: rgba(255, 255, 255, 0.2) !important;
+}
+
+.settings .field__control:focus {
+  outline: none !important;
+  border-color: rgba(234, 230, 223, 0.55) !important;
+  box-shadow: 0 0 0 3px rgba(234, 230, 223, 0.1) !important;
+}
+
+.settings select.field__control option {
+  background: #14161e;
+  color: #f4f2ee;
+}
+
+/* macOS Segmented Controls */
+.seg-control {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 13px;
+  background: rgba(0, 0, 0, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.seg-control__btn {
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: rgba(242, 240, 236, 0.65);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    transform 0.22s cubic-bezier(0.22, 1.35, 0.36, 1),
+    background-color 0.2s ease,
+    color 0.2s ease,
+    border-color 0.2s ease;
+}
+
+.seg-control__btn:hover {
+  color: #ffffff;
+}
+
+.seg-control__btn:active {
+  transform: scale(0.97);
+}
+
+.seg-control__btn.is-active {
+  background: rgba(234, 230, 223, 0.16);
+  border-color: rgba(234, 230, 223, 0.34);
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.settings__foot {
+  padding: 14px 24px 20px !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.08) !important;
+  display: flex !important;
+  justify-content: flex-end !important;
+  gap: 10px !important;
+}
+
+.settings .btn {
+  height: 38px !important;
+  padding: 0 18px !important;
+  border-radius: 12px !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  color: rgba(242, 240, 236, 0.88) !important;
+  transition: transform 0.22s cubic-bezier(0.22, 1.35, 0.36, 1), background-color 0.2s ease, border-color 0.2s ease !important;
+}
+
+.settings .btn:active {
+  transform: scale(0.97) !important;
+}
+
+.settings .btn--primary {
+  background: rgba(234, 230, 223, 0.92) !important;
+  border-color: rgba(255, 255, 255, 0.4) !important;
+  color: #0e1015 !important;
+  font-weight: 600 !important;
+}
+
+.settings .btn--primary:hover {
+  background: #ffffff !important;
+}
