@@ -231,6 +231,7 @@ class AgentSession:
                                     "type": "permission_request",
                                     "entity_state": "working",
                                     "request": req.model_dump(),
+                                    "idempotency_key": req.idempotency_key,
                                 })
                                 approved = await ask_permission(req)
                                 await trace(

@@ -70,6 +70,7 @@ export interface InfoEvent {
 
 export interface PermissionRequestView {
   request_id: string;
+  idempotency_key: string;
   action_name: string;
   description: string;
   parameters: Record<string, unknown>;
@@ -85,7 +86,7 @@ export type AgentStateEventName = 'thinking' | 'working' | 'response' | 'error' 
 export type AgentEvent =
   | InfoEvent
   | { type: 'status'; entity_state: AgentStateEventName; tool?: string }
-  | { type: 'permission_request'; entity_state?: string; request: PermissionRequestView }
+  | { type: 'permission_request'; entity_state?: string; request: PermissionRequestView; idempotency_key?: string }
   | { type: 'response'; entity_state?: string; message: string; tokens_used?: number }
   | { type: 'error'; entity_state?: string; message: string }
   | { type: 'profile_updated'; voice: VoicePreset; personality: PersonalityPreset; profile: ProfileInfo }
@@ -202,8 +203,13 @@ export class AgentClient {
     return this.send({ type: 'chat', text });
   }
 
-  respondPermission(requestId: string, approved: boolean): boolean {
-    return this.send({ type: 'permission_response', request_id: requestId, approved });
+  respondPermission(requestId: string, approved: boolean, idempotencyKey?: string): boolean {
+    return this.send({
+      type: 'permission_response',
+      request_id: requestId,
+      approved,
+      ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+    });
   }
 
   updateProfile(patch: { personality?: string; voice?: string; honorific?: string; name?: string }): boolean {

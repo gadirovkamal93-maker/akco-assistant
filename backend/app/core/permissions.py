@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from enum import Enum
 from pydantic import BaseModel, Field
+import uuid
 
 
 class RiskLevel(str, Enum):
@@ -10,6 +11,7 @@ class RiskLevel(str, Enum):
 
 class PermissionRequest(BaseModel):
     request_id: str
+    idempotency_key: str = Field(default_factory=lambda: uuid.uuid4().hex)
     action_name: str
     description: str
     parameters: dict = Field(default_factory=dict)

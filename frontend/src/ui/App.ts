@@ -1126,7 +1126,7 @@ export class App {
   private respondPermission(approved: boolean): void {
     const request = this.permission;
     if (!request) return;
-    const sent = this.client.respondPermission(request.request_id, approved);
+    const sent = this.client.respondPermission(request.request_id, approved, request.idempotency_key);
     if (!sent) {
       this.failPendingTurn('Соединение с ядром потеряно. Действие не выполнено.');
       return;

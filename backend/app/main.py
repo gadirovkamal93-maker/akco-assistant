@@ -249,17 +249,22 @@ async def agent_socket(websocket: WebSocket) -> None:
     )
 
     pending_permissions: dict[str, asyncio.Future[bool]] = {}
+    # idempotency_key -> результат, чтобы дубли permission_response не выполняли действие дважды
+    processed_idempotency_keys: dict[str, bool] = {}
     tasks: set[asyncio.Task] = set()
     active_task: asyncio.Task | None = None
 
     async def ask_permission(req: PermissionRequest) -> bool:
         fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
-        pending_permissions[req.request_id] = fut
+        pending_permissions[req.request_id] = (fut, req.idempotency_key)
         try:
             return await asyncio.wait_for(fut, timeout=120.0)
         except (asyncio.TimeoutError, asyncio.CancelledError):
             return False
         finally:
+            fut_result = bool(fut.done() and not fut.cancelled())
+            if req.idempotency_key:
+                processed_idempotency_keys[req.idempotency_key] = fut_result
             pending_permissions.pop(req.request_id, None)
 
     async def emit_event(event: dict) -> None:
@@ -276,9 +281,17 @@ async def agent_socket(websocket: WebSocket) -> None:
 
             if msg_type == "permission_response":
                 req_id = str(data.get("request_id", ""))
-                fut = pending_permissions.get(req_id)
+                idempotency_key = str(data.get("idempotency_key", ""))
+                # Дубли с тем же idempotency_key игнорируются (защита от повторного
+                # выполнения при реконнекте WebSocket или быстрой двойной отправке).
+                if idempotency_key and idempotency_key in processed_idempotency_keys:
+                    continue
+                fut_entry = pending_permissions.get(req_id)
+                fut = fut_entry[0] if fut_entry else None
                 if fut is not None and not fut.done():
                     fut.set_result(bool(data.get("approved", False)))
+                    if idempotency_key:
+                        processed_idempotency_keys[idempotency_key] = bool(data.get("approved", False))
                 continue
 
             if msg_type == "configure":

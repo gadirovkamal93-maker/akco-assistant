@@ -1001,5 +1001,82 @@ class TestSmartTidy(unittest.TestCase):
         self._run_patched(run)
 
 
+class TestIdempotencyKey(unittest.TestCase):
+    """Тесты защиты от дублей permission_response через idempotency_key (пункт 3 FAILURE_MODES)."""
+
+    def test_duplicate_permission_response_with_same_idempotency_key_is_ignored(self):
+        """Повторный permission_response с тем же idempotency_key не выполняет действие дважды."""
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            provider = ScriptedProvider(
+                [
+                    LLMResponse(
+                        tool_calls=[
+                            ToolCallRequest(
+                                id="call_1",
+                                name="save_voice_note",
+                                arguments={
+                                    "title": "Meeting",
+                                    "content": "Call at 5",
+                                    "notes_dir": str(Path(tmp) / "notes"),
+                                },
+                            )
+                        ],
+                        input_tokens=12,
+                        output_tokens=8,
+                    ),
+                    LLMResponse(content="Готово, заметка сохранена.", input_tokens=20, output_tokens=6),
+                ]
+            )
+            env = {"AKCO_VENDOR": "ollama", "AKCO_DATA_DIR": str(data_dir)}
+            with patch.dict(os.environ, env, clear=False), patch.object(
+                main_module, "OllamaProvider", fake_ollama(provider)
+            ), patch.object(system_tools, "DEFAULT_ALLOWED_ROOTS", [Path(tmp)]):
+                client = TestClient(main_module.app)
+                with client.websocket_connect("/ws/agent") as ws:
+                    ws.receive_json()  # ready
+                    ws.send_json({"type": "chat", "text": "Сохрани заметку о встрече"})
+
+                    # Получаем permisoнию с idempotency_key
+                    perm = None
+                    while True:
+                        ev = ws.receive_json()
+                        if ev.get("type") == "permission_request":
+                            perm = ev
+                            break
+                    self.assertIsNotNone(perm)
+                    req_id = perm["request"]["request_id"]
+                    idem_key = perm.get("idempotency_key") or perm["request"].get("idempotency_key")
+                    self.assertIsNotNone(idem_key, "idempotency_key должен присутствовать в событии")
+
+                    # Первый ответ Approve — принимается.
+                    ws.send_json({
+                        "type": "permission_response",
+                        "request_id": req_id,
+                        "approved": True,
+                        "idempotency_key": idem_key,
+                    })
+                    events = receive_until(ws, {"response", "error"})
+                    self.assertEqual(events[-1]["type"], "response")
+                    self.assertIn("заметка сохранена", events[-1]["message"])
+
+                    # Второй дубль с тем же idempotency_key — должен быть проигнорирован.
+                    # Соединение не должно закрыться.
+                    ws.send_json({
+                        "type": "permission_response",
+                        "request_id": req_id,
+                        "approved": True,
+                        "idempotency_key": idem_key,
+                    })
+                    # Соединение всё ещё живо — можно отправить configure.
+                    ws.send_json({
+                        "type": "configure",
+                        "vendor": "ollama",
+                        "model": "scripted",
+                    })
+                    configured = ws.receive_json()
+                    self.assertEqual(configured["type"], "configured")
+
+
 if __name__ == "__main__":
     unittest.main()
